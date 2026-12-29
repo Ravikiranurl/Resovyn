@@ -98,7 +98,14 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
-            Text("Settings", style = MaterialTheme.typography.displaySmall)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Settings", style = MaterialTheme.typography.displaySmall)
+                Text(
+                    "Playback, equalizer, theme & account",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = extra.textMuted
+                )
+            }
         }
 
         // YouTube Music / Google Account Section
@@ -452,6 +459,10 @@ private fun SettingsActionRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
+        }
+        if (onClick != null) {
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Rounded.ChevronRight, null, tint = extra.textMuted, modifier = Modifier.size(18.dp))
         }
     }
 }

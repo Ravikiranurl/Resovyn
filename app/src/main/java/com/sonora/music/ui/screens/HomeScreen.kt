@@ -270,6 +270,7 @@ fun HomeScreen(
                                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -278,7 +279,10 @@ fun HomeScreen(
                 if (filter != HomeFilter.SONGS && allAlbums.isNotEmpty()) {
                     item(key = "albums_section") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionHeader(title = "Albums")
+                            SectionHeader(
+                                title = "Featured Albums",
+                                subtitle = if (filter == HomeFilter.ALBUMS) "${allAlbums.size} releases" else "Swipe to browse"
+                            )
                             if (filter == HomeFilter.ALBUMS) {
                                 // Clean 2-column album grid when Albums filter is active
                                 Column(
@@ -328,7 +332,10 @@ fun HomeScreen(
                 // Songs List
                 if (filter != HomeFilter.ALBUMS && trackList.isNotEmpty()) {
                     item(key = "songs_header") {
-                        SectionHeader(title = if (filter == HomeFilter.SONGS) "All Songs" else "Songs")
+                        SectionHeader(
+                            title = if (filter == HomeFilter.SONGS) "All Songs" else "Songs for You",
+                            subtitle = "${trackList.size} tracks ready to stream"
+                        )
                     }
                     itemsIndexed(trackList, key = { idx, s -> "trk_${s.id}_$idx" }) { idx, song ->
                         val isCurrent = song.id == currentSongId
@@ -406,8 +413,8 @@ fun HomeScreen(
                             }
                             if (idx < trackList.lastIndex) {
                                 HorizontalDivider(
-                                    color = extra.hairline.copy(alpha = 0.55f),
-                                    thickness = 0.5.dp,
+                                    color = extra.hairline,
+                                    thickness = 0.6.dp,
                                     modifier = Modifier.padding(start = 78.dp, end = 16.dp)
                                 )
                             }

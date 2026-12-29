@@ -29,46 +29,36 @@ class JioSaavnClient(
         .build()
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val probeClient = httpClient.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
 
     /**
-     * Resolves a direct, full-length, seekable AAC/MP4 stream URL (96/160/320 kbps)
-     * from JioSaavn's public API matching [title] and [artist].
-     * No PoToken required and no 1MB CDN range cutoff.
+     * Exact lookup by JioSaavn song ID (used for `saavn_<id>` tracks from Trending & Search).
+     * Guarantees we play the exact track the user tapped rather than fuzzy-searching by subtitle.
      */
-    suspend fun resolveStream(
-        title: String,
-        artist: String,
-        durationMs: Long,
-        quality: AudioQuality
+    suspend fun resolveStreamById(
+        saavnId: String,
+        quality: AudioQuality,
+        excludedUrls: Set<String> = emptySet()
     ): ResolvedStream? = withContext(Dispatchers.IO) {
-        val cleanTitle = cleanQueryText(title)
-        val cleanArtist = artist
-            .split(",", "&", "•", "·", "feat.", "ft.", "Feat.", "x ", "X ")
-            .firstOrNull()
-            ?.trim()
-            .orEmpty()
-        if (cleanTitle.isBlank()) return@withContext null
-
-        val query = if (cleanArtist.isNotBlank() && !cleanArtist.equals("Unknown Artist", true)) {
-            "$cleanTitle $cleanArtist"
-        } else {
-            cleanTitle
-        }
+        val cleanId = saavnId.removePrefix("saavn_").trim()
+        if (cleanId.isBlank()) return@withContext null
 
         val url = "https://www.jiosaavn.com/api.php".toHttpUrl().newBuilder()
-            .addQueryParameter("__call", "search.getResults")
-            .addQueryParameter("q", query)
-            .addQueryParameter("_format", "json")
+            .addQueryParameter("__call", "song.getDetails")
+            .addQueryParameter("cc", "in")
             .addQueryParameter("_marker", "0")
-            .addQueryParameter("api_version", "4")
-            .addQueryParameter("ctx", "web6dot0")
-            .addQueryParameter("n", "6")
-            .addQueryParameter("p", "1")
+            .addQueryParameter("_format", "json")
+            .addQueryParameter("pids", cleanId)
             .build()
 
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
+            .header("Referer", SAAVN_REFERER)
             .build()
 
         val bodyText = httpClient.newCall(req).execute().use { resp ->
@@ -77,104 +67,223 @@ class JioSaavnClient(
         }
         val root = runCatching { json.parseToJsonElement(bodyText).jsonObject }.getOrNull()
             ?: return@withContext null
-        val results = root.saavnArr("results").orEmpty()
-        if (results.isEmpty()) return@withContext null
+
+        val songObj = root.saavnObj(cleanId)
+            ?: root.saavnArr("songs")?.firstOrNull()?.saavnObj()
+            ?: return@withContext null
+
+        buildVerifiedSaavnStream(songObj, quality, excludedUrls)
+    }
+
+    /**
+     * Resolves a direct, full-length, seekable AAC/MP4 stream URL (96/160/320 kbps)
+     * from JioSaavn's public API matching [title] and [artist].
+     * Retries with title-only query if artist search misses, and verifies URL reachability
+     * across bitrate tiers (320 -> 160 -> 96 -> original) to prevent HTTP 404 failures.
+     */
+    suspend fun resolveStream(
+        title: String,
+        artist: String,
+        durationMs: Long,
+        quality: AudioQuality,
+        excludedUrls: Set<String> = emptySet()
+    ): ResolvedStream? = withContext(Dispatchers.IO) {
+        val cleanTitle = cleanQueryText(htmlUnescape(title))
+        val cleanArtist = htmlUnescape(artist)
+            .split(",", "&", "•", "·", "feat.", "ft.", "Feat.", " - ", " x ", " X ")
+            .firstOrNull()
+            ?.trim()
+            .orEmpty()
+            .takeUnless { it.equals("Unknown Artist", true) || it.equals("Various Artists", true) }
+            .orEmpty()
+        if (cleanTitle.isBlank()) return@withContext null
+
+        val queries = buildList {
+            if (cleanArtist.isNotBlank()) add("$cleanTitle $cleanArtist")
+            add(cleanTitle)
+        }.distinct()
 
         val targetTitleNorm = normalizeForMatch(cleanTitle)
         val targetArtistNorm = normalizeForMatch(cleanArtist)
 
-        var bestCandidate: ScoredCandidate? = null
-        for (el in results) {
-            val obj = el.saavnObj() ?: continue
-            val more = obj.saavnObj("more_info") ?: continue
-            val encUrl = more.saavnStr("encrypted_media_url") ?: continue
-            if (encUrl.isBlank()) continue
+        for (query in queries) {
+            val candidates = searchCandidates(query)
+            if (candidates.isEmpty()) continue
 
-            val candTitle = htmlUnescape(obj.saavnStr("title").orEmpty())
-            val candSubtitle = htmlUnescape(obj.saavnStr("subtitle").orEmpty())
-            val candArtist = htmlUnescape(
-                more.saavnObj("artistMap")?.saavnArr("primary_artists")
-                    ?.mapNotNull { it.saavnObj()?.saavnStr("name") }
-                    ?.joinToString(", ")
-                    .orEmpty()
-                    .ifBlank { candSubtitle }
-            )
-            val candDurSec = more.saavnStr("duration")?.toLongOrNull() ?: 0L
+            val ranked = candidates.mapNotNull { obj ->
+                val more = obj.saavnObj("more_info")
+                val encUrl = more?.saavnStr("encrypted_media_url") ?: obj.saavnStr("encrypted_media_url")
+                if (encUrl.isNullOrBlank()) return@mapNotNull null
 
-            val score = computeMatchScore(
-                targetTitleNorm = targetTitleNorm,
-                targetArtistNorm = targetArtistNorm,
-                targetDurSec = durationMs / 1000L,
-                candTitleNorm = normalizeForMatch(candTitle),
-                candArtistNorm = normalizeForMatch("$candArtist $candSubtitle"),
-                candDurSec = candDurSec
-            )
-            if (bestCandidate == null || score > bestCandidate.score) {
-                bestCandidate = ScoredCandidate(encUrl, score)
+                val candTitle = htmlUnescape(obj.saavnStr("title") ?: obj.saavnStr("song").orEmpty())
+                val candSubtitle = htmlUnescape(obj.saavnStr("subtitle").orEmpty())
+                val candArtist = htmlUnescape(
+                    more?.saavnObj("artistMap")?.saavnArr("primary_artists")
+                        ?.mapNotNull { it.saavnObj()?.saavnStr("name") }
+                        ?.joinToString(", ")
+                        .orEmpty()
+                        .ifBlank { obj.saavnStr("primary_artists").orEmpty() }
+                        .ifBlank { candSubtitle }
+                )
+                val candDurSec = (more?.saavnStr("duration") ?: obj.saavnStr("duration"))?.toLongOrNull() ?: 0L
+
+                val score = computeMatchScore(
+                    targetTitleNorm = targetTitleNorm,
+                    targetArtistNorm = targetArtistNorm,
+                    targetDurSec = durationMs / 1000L,
+                    candTitleNorm = normalizeForMatch(candTitle),
+                    candArtistNorm = normalizeForMatch("$candArtist $candSubtitle"),
+                    candDurSec = candDurSec
+                )
+                if (score >= 35) obj to score else null
+            }.sortedByDescending { it.second }
+
+            for ((songObj, _) in ranked.take(3)) {
+                val stream = buildVerifiedSaavnStream(songObj, quality, excludedUrls)
+                if (stream != null) return@withContext stream
             }
         }
+        null
+    }
 
-        // Require reasonable confidence so we don't play a completely wrong song
-        val chosen = bestCandidate ?: return@withContext null
-        if (chosen.score < 35) return@withContext null
+    private fun searchCandidates(query: String): List<JsonObject> {
+        val url = "https://www.jiosaavn.com/api.php".toHttpUrl().newBuilder()
+            .addQueryParameter("__call", "search.getResults")
+            .addQueryParameter("q", query)
+            .addQueryParameter("_format", "json")
+            .addQueryParameter("_marker", "0")
+            .addQueryParameter("api_version", "4")
+            .addQueryParameter("ctx", "web6dot0")
+            .addQueryParameter("n", "8")
+            .addQueryParameter("p", "1")
+            .build()
 
-        val decrypted = runCatching { decryptMediaUrl(chosen.encryptedUrl) }.getOrNull()
-            ?: return@withContext null
-        val qualityUrl = applyQualitySuffix(decrypted, quality)
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", DESKTOP_UA)
+            .header("Referer", SAAVN_REFERER)
+            .build()
 
-        ResolvedStream(
-            url = qualityUrl,
-            mimeType = "audio/mp4",
-            bitrate = when (quality) {
-                AudioQuality.LOW -> 96_000
-                AudioQuality.MEDIUM -> 160_000
-                AudioQuality.HIGH -> 320_000
-            },
-            contentLength = -1L,
-            userAgent = DESKTOP_UA,
-            expiresAtMs = System.currentTimeMillis() + 3_600_000L
-        )
+        val bodyText = runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                resp.body?.string().orEmpty()
+            }
+        }.getOrNull() ?: return emptyList()
+
+        val root = runCatching { json.parseToJsonElement(bodyText).jsonObject }.getOrNull()
+            ?: return emptyList()
+        return root.saavnArr("results").orEmpty().mapNotNull { it.saavnObj() }
+    }
+
+    private fun buildVerifiedSaavnStream(
+        songObj: JsonObject,
+        quality: AudioQuality,
+        excludedUrls: Set<String>
+    ): ResolvedStream? {
+        val more = songObj.saavnObj("more_info")
+        val encUrl = more?.saavnStr("encrypted_media_url") ?: songObj.saavnStr("encrypted_media_url")
+            ?: return null
+        if (encUrl.isBlank()) return null
+
+        val decrypted = runCatching { decryptMediaUrl(encUrl) }.getOrNull() ?: return null
+        val supports320 = (more?.saavnStr("320kbps") ?: songObj.saavnStr("320kbps"))?.equals("true", true) != false
+
+        val candidateQualities = buildCandidateUrls(decrypted, quality, supports320)
+            .filterNot { it.first in excludedUrls }
+
+        for ((candidateUrl, bitrate) in candidateQualities) {
+            if (verifyPlayableUrl(candidateUrl, DESKTOP_UA, mapOf("Referer" to SAAVN_REFERER))) {
+                return ResolvedStream(
+                    url = candidateUrl,
+                    mimeType = "audio/mp4",
+                    bitrate = bitrate,
+                    contentLength = -1L,
+                    userAgent = DESKTOP_UA,
+                    expiresAtMs = System.currentTimeMillis() + 3_600_000L,
+                    headers = mapOf("Referer" to SAAVN_REFERER)
+                )
+            }
+        }
+        return null
     }
 
     /**
-     * Fetches Audius open-network audio stream as an additional full-song fallback.
+     * Fetches Audius open-network audio stream as a full-song fallback.
+     * Matches title (and boosts artist overlap) and verifies the stream responds 200/206.
      */
-    suspend fun resolveAudiusFallback(title: String, artist: String): ResolvedStream? =
-        withContext(Dispatchers.IO) {
-            val clean = cleanQueryText(title)
-            if (clean.isBlank()) return@withContext null
-            val q = "$clean $artist".trim()
-            val url = "https://api.audius.co/v1/tracks/search".toHttpUrl().newBuilder()
-                .addQueryParameter("query", q)
-                .addQueryParameter("app_name", "sonora")
-                .addQueryParameter("limit", "5")
-                .build()
-            val req = Request.Builder().url(url).header("User-Agent", DESKTOP_UA).build()
-            val body = httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                resp.body?.string().orEmpty()
-            }
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                ?: return@withContext null
-            val data = root.saavnArr("data").orEmpty()
-            val targetNorm = normalizeForMatch(clean)
-            for (el in data) {
-                val track = el.saavnObj() ?: continue
-                val id = track.saavnStr("id") ?: continue
-                val candTitle = normalizeForMatch(track.saavnStr("title").orEmpty())
-                if (candTitle.contains(targetNorm) || targetNorm.contains(candTitle)) {
-                    return@withContext ResolvedStream(
-                        url = "https://api.audius.co/v1/tracks/$id/stream?app_name=sonora",
-                        mimeType = "audio/mpeg",
-                        bitrate = 320_000,
-                        contentLength = -1L,
-                        userAgent = DESKTOP_UA,
-                        expiresAtMs = System.currentTimeMillis() + 1_800_000L
-                    )
-                }
-            }
-            null
+    suspend fun resolveAudiusFallback(
+        title: String,
+        artist: String,
+        excludedUrls: Set<String> = emptySet()
+    ): ResolvedStream? = withContext(Dispatchers.IO) {
+        val cleanTitle = cleanQueryText(htmlUnescape(title))
+        val cleanArtist = htmlUnescape(artist).split(",", "&", "•", "·").firstOrNull()?.trim().orEmpty()
+        if (cleanTitle.isBlank()) return@withContext null
+
+        val q = "$cleanTitle $cleanArtist".trim()
+        val url = "https://api.audius.co/v1/tracks/search".toHttpUrl().newBuilder()
+            .addQueryParameter("query", q)
+            .addQueryParameter("app_name", "sonora")
+            .addQueryParameter("limit", "6")
+            .build()
+        val req = Request.Builder().url(url).header("User-Agent", DESKTOP_UA).build()
+        val body = httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext null
+            resp.body?.string().orEmpty()
         }
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return@withContext null
+        val data = root.saavnArr("data").orEmpty()
+        val targetTitleNorm = normalizeForMatch(cleanTitle)
+        val targetArtistNorm = normalizeForMatch(cleanArtist)
+
+        val scored = data.mapNotNull { el ->
+            val track = el.saavnObj() ?: return@mapNotNull null
+            val id = track.saavnStr("id") ?: return@mapNotNull null
+            val candTitle = normalizeForMatch(track.saavnStr("title").orEmpty())
+            val candArtist = normalizeForMatch(track.saavnObj("user")?.saavnStr("name").orEmpty())
+            val score = computeMatchScore(targetTitleNorm, targetArtistNorm, 0L, candTitle, candArtist, 0L)
+            if (score >= 45) id to score else null
+        }.sortedByDescending { it.second }
+
+        for ((id, _) in scored.take(3)) {
+            val streamUrl = "https://api.audius.co/v1/tracks/$id/stream?app_name=sonora"
+            if (streamUrl in excludedUrls) continue
+            if (verifyPlayableUrl(streamUrl, DESKTOP_UA)) {
+                return@withContext ResolvedStream(
+                    url = streamUrl,
+                    mimeType = "audio/mpeg",
+                    bitrate = 320_000,
+                    contentLength = -1L,
+                    userAgent = DESKTOP_UA,
+                    expiresAtMs = System.currentTimeMillis() + 1_800_000L
+                )
+            }
+        }
+        null
+    }
+
+    /**
+     * Lightweight Range probe to reject dead 403/404/HTML error responses before ExoPlayer plays them.
+     */
+    fun verifyPlayableUrl(
+        url: String,
+        userAgent: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): Boolean = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", userAgent)
+            .header("Range", "bytes=0-1")
+            .apply { extraHeaders.forEach { (k, v) -> header(k, v) } }
+            .build()
+        probeClient.newCall(req).execute().use { resp ->
+            val ct = resp.header("Content-Type").orEmpty()
+            (resp.code == 200 || resp.code == 206) && !ct.contains("text/html", ignoreCase = true)
+        }
+    }.getOrDefault(false)
 
     /**
      * Fast direct catalog search returning playable full-length tracks (used to enrich/fallback search).
@@ -192,7 +301,11 @@ class JioSaavnClient(
                 .addQueryParameter("n", limit.toString())
                 .addQueryParameter("p", "1")
                 .build()
-            val req = Request.Builder().url(url).header("User-Agent", DESKTOP_UA).build()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", DESKTOP_UA)
+                .header("Referer", SAAVN_REFERER)
+                .build()
             val body = httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
                 resp.body?.string().orEmpty()
@@ -206,13 +319,7 @@ class JioSaavnClient(
                 val title = htmlUnescape(obj.saavnStr("title").orEmpty())
                 if (title.isBlank()) continue
                 val more = obj.saavnObj("more_info")
-                val artist = htmlUnescape(
-                    more?.saavnObj("artistMap")?.saavnArr("primary_artists")
-                        ?.mapNotNull { it.saavnObj()?.saavnStr("name") }
-                        ?.joinToString(", ")
-                        .orEmpty()
-                        .ifBlank { obj.saavnStr("subtitle").orEmpty() }
-                )
+                val artist = extractCleanArtist(more, obj)
                 val album = more?.saavnStr("album")?.let(::htmlUnescape)
                 val durMs = (more?.saavnStr("duration")?.toLongOrNull() ?: 0L) * 1000L
                 val img = upgradeSaavnArt(obj.saavnStr("image"))
@@ -232,11 +339,15 @@ class JioSaavnClient(
 
     /**
      * Fetches rich supplementary trending songs from JioSaavn Launch Data
-     * so the Home screen is never sparse even on a brand-new install.
+     * with clean artist names (not raw subtitle strings) so playback and display are accurate.
      */
     suspend fun fetchTrendingShelf(): List<HomeSection> = withContext(Dispatchers.IO) {
         val url = "https://www.jiosaavn.com/api.php?__call=webapi.getLaunchData&api_version=4&_format=json&_marker=0&ctx=web6dot0"
-        val req = Request.Builder().url(url).header("User-Agent", DESKTOP_UA).build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", DESKTOP_UA)
+            .header("Referer", SAAVN_REFERER)
+            .build()
         val body = httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@withContext emptyList()
             resp.body?.string().orEmpty()
@@ -253,14 +364,15 @@ class JioSaavnClient(
             val id = o.saavnStr("id") ?: continue
             val title = htmlUnescape(o.saavnStr("title").orEmpty())
             if (title.isBlank()) continue
-            val subtitle = htmlUnescape(o.saavnStr("subtitle").orEmpty())
+            val more = o.saavnObj("more_info")
+            val artist = extractCleanArtist(more, o)
             val img = upgradeSaavnArt(o.saavnStr("image"))
-            val durMs = (o.saavnObj("more_info")?.saavnStr("duration")?.toLongOrNull() ?: 0L) * 1000L
+            val durMs = (more?.saavnStr("duration")?.toLongOrNull() ?: 0L) * 1000L
             trendingSongs.add(
                 HomeShelfItem(
                     id = "saavn_$id",
                     title = title,
-                    subtitle = subtitle,
+                    subtitle = artist,
                     thumbnailUrl = img,
                     type = ShelfItemType.SONG,
                     durationMs = durMs
@@ -273,6 +385,17 @@ class JioSaavnClient(
         sections
     }
 
+    private fun extractCleanArtist(more: JsonObject?, obj: JsonObject): String {
+        val primary = more?.saavnObj("artistMap")?.saavnArr("primary_artists")
+            ?.mapNotNull { it.saavnObj()?.saavnStr("name")?.trim()?.takeIf { n -> n.isNotBlank() } }
+            ?.distinct()
+            ?.joinToString(", ")
+            .orEmpty()
+        if (primary.isNotBlank()) return htmlUnescape(primary)
+        val rawSub = htmlUnescape(obj.saavnStr("subtitle").orEmpty())
+        return rawSub.split(" - ").firstOrNull()?.trim().orEmpty().ifBlank { "Unknown Artist" }
+    }
+
     private fun decryptMediaUrl(encryptedBase64: String): String {
         val keySpec = SecretKeySpec("38346591".toByteArray(Charsets.UTF_8), "DES")
         val cipher = Cipher.getInstance("DES/ECB/PKCS5Padding")
@@ -282,15 +405,24 @@ class JioSaavnClient(
         return String(decrypted, Charsets.UTF_8).replaceFirst("^http://".toRegex(), "https://")
     }
 
-    private fun applyQualitySuffix(url: String, quality: AudioQuality): String {
-        val target = when (quality) {
-            AudioQuality.LOW -> "_96.mp4"
-            AudioQuality.MEDIUM -> "_160.mp4"
-            AudioQuality.HIGH -> "_320.mp4"
+    private fun buildCandidateUrls(
+        decryptedUrl: String,
+        quality: AudioQuality,
+        supports320: Boolean
+    ): List<Pair<String, Int>> {
+        val tiers = when (quality) {
+            AudioQuality.LOW -> listOf(96, 160)
+            AudioQuality.MEDIUM -> listOf(160, 96, 320)
+            AudioQuality.HIGH -> if (supports320) listOf(320, 160, 96) else listOf(160, 96, 320)
         }
-        return url
-            .replace(Regex("_(96|160|320)\\.mp4"), target)
-            .replace(Regex("_(96|160|320)\\.m4a"), target)
+        val mapped = tiers.map { kbps ->
+            val target = "_$kbps.mp4"
+            val url = decryptedUrl
+                .replace(Regex("_(96|160|320)\\.mp4"), target)
+                .replace(Regex("_(96|160|320)\\.m4a"), target)
+            url to (kbps * 1000)
+        }
+        return (mapped + (decryptedUrl to 128_000)).distinctBy { it.first }
     }
 
     private fun computeMatchScore(
@@ -336,10 +468,11 @@ class JioSaavnClient(
     }
 
     private fun cleanQueryText(raw: String): String = raw
-        .replace(Regex("\\s*\\((?:Official|Lyrics?|Audio|Video|Visualizer|HD|4K|Music Video|Lyric Video|Full Video)[^)]*\\)", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\s*\\[(?:Official|Lyrics?|Audio|Video|Visualizer|HD|4K|Music Video)[^]]*]", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*\\((?:Official|Lyrics?|Audio|Video|Visualizer|HD|4K|Music Video|Lyric Video|Full Video|From\\s)[^)]*\\)", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*\\[(?:Official|Lyrics?|Audio|Video|Visualizer|HD|4K|Music Video|From\\s)[^]]*]", RegexOption.IGNORE_CASE), "")
         .replace(Regex("\\s*\\(feat\\.[^)]*\\)", RegexOption.IGNORE_CASE), "")
         .replace(Regex("\\s*ft\\..*$", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*\\|.*$"), "")
         .trim()
 
     private fun normalizeForMatch(s: String): String = s
@@ -361,9 +494,8 @@ class JioSaavnClient(
         .replace("&lt;", "<")
         .replace("&gt;", ">")
 
-    private data class ScoredCandidate(val encryptedUrl: String, val score: Int)
-
     companion object {
+        private const val SAAVN_REFERER = "https://www.jiosaavn.com/"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
     }

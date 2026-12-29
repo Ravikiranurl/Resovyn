@@ -83,6 +83,7 @@ class OfflineDownloadManager(
                 val request = Request.Builder()
                     .url(resolved.url)
                     .header("User-Agent", resolved.userAgent)
+                    .apply { resolved.headers.forEach { (k, v) -> header(k, v) } }
                     .build()
 
                 httpClient.newCall(request).execute().use { resp ->

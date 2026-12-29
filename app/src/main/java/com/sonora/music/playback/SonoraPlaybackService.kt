@@ -50,6 +50,8 @@ class SonoraPlaybackService : MediaSessionService() {
 
     @Volatile
     private var currentQuality: AudioQuality = AudioQuality.HIGH
+    private val lastResolvedUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val forceRefreshNext = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -78,23 +80,29 @@ class SonoraPlaybackService : MediaSessionService() {
                     return@Factory dataSpec.withUri(Uri.fromFile(File(localPath)))
                 }
 
-                // Otherwise resolve live stream URL via 3-tier resolver (JioSaavn -> InnerTube -> Audius)
+                // Otherwise resolve live stream URL via 4-tier verified resolver
                 val title = uri.getQueryParameter("title").orEmpty()
                 val artist = uri.getQueryParameter("artist").orEmpty()
                 val durMs = uri.getQueryParameter("dur")?.toLongOrNull() ?: 0L
+                val forceRefresh = forceRefreshNext.remove(videoId)
                 val resolved = runBlocking {
                     app.repository.innerTube.resolveAudioStream(
                         videoId = videoId,
                         quality = currentQuality,
-                        forceRefresh = false,
+                        forceRefresh = forceRefresh,
                         title = title,
                         artist = artist,
                         durationMs = durMs
                     )
                 }
+                lastResolvedUrl[videoId] = resolved.url
+                val headers = buildMap {
+                    put("User-Agent", resolved.userAgent)
+                    putAll(resolved.headers)
+                }
                 dataSpec.buildUpon()
                     .setUri(Uri.parse(resolved.url))
-                    .setHttpRequestHeaders(mapOf("User-Agent" to resolved.userAgent))
+                    .setHttpRequestHeaders(headers)
                     .build()
             } else {
                 dataSpec
@@ -177,6 +185,17 @@ class SonoraPlaybackService : MediaSessionService() {
                             currentQuality = AudioQuality.entries.firstOrNull { it.name == qName }
                                 ?: AudioQuality.HIGH
                         }
+                        CMD_INVALIDATE_AND_RETRY -> {
+                            val videoId = args.getString(ARG_VIDEO_ID)
+                                ?: player.currentMediaItem?.mediaId
+                            if (!videoId.isNullOrBlank()) {
+                                val badUrl = lastResolvedUrl.remove(videoId)
+                                app.repository.innerTube.invalidateStreamCache(videoId, badUrl)
+                                forceRefreshNext.add(videoId)
+                            }
+                            player.prepare()
+                            player.play()
+                        }
                         CMD_SET_EQ -> {
                             val enabled = args.getBoolean(ARG_EQ_ENABLED, false)
                             val presetName = args.getString(ARG_EQ_PRESET)
@@ -226,8 +245,10 @@ class SonoraPlaybackService : MediaSessionService() {
         const val CMD_SET_SKIP_SILENCE = "com.sonora.music.SET_SKIP_SILENCE"
         const val CMD_SET_QUALITY = "com.sonora.music.SET_QUALITY"
         const val CMD_SET_EQ = "com.sonora.music.SET_EQ"
+        const val CMD_INVALIDATE_AND_RETRY = "com.sonora.music.INVALIDATE_AND_RETRY"
         const val ARG_ENABLED = "enabled"
         const val ARG_QUALITY = "quality"
+        const val ARG_VIDEO_ID = "video_id"
         const val ARG_EQ_ENABLED = "eq_enabled"
         const val ARG_EQ_PRESET = "eq_preset"
         const val ARG_EQ_BANDS = "eq_bands"

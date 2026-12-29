@@ -50,7 +50,8 @@ data class ResolvedStream(
     val bitrate: Int,
     val contentLength: Long,
     val userAgent: String,
-    val expiresAtMs: Long
+    val expiresAtMs: Long,
+    val headers: Map<String, String> = emptyMap()
 )
 
 class InnerTubeClient(
@@ -67,7 +68,20 @@ class InnerTubeClient(
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val streamCache = ConcurrentHashMap<String, ResolvedStream>()
+    private val failedUrlsByVideo = ConcurrentHashMap<String, MutableSet<String>>()
     private val jioSaavn = JioSaavnClient(httpClient)
+
+    fun invalidateStreamCache(videoId: String, failedUrl: String? = null) {
+        streamCache.keys.removeIf { it.startsWith("${videoId}_") }
+        if (!failedUrl.isNullOrBlank()) {
+            val set = failedUrlsByVideo.getOrPut(videoId) { ConcurrentHashMap.newKeySet() }
+            set.add(failedUrl)
+        }
+    }
+
+    fun clearFailedUrls(videoId: String) {
+        failedUrlsByVideo.remove(videoId)
+    }
 
     @Volatile
     private var visitorData: String? = null
@@ -668,9 +682,11 @@ class InnerTubeClient(
     ): ResolvedStream = withContext(Dispatchers.IO) {
         val cacheKey = "${videoId}_${quality.name}"
         val now = System.currentTimeMillis()
+        val excludedUrls: Set<String> = failedUrlsByVideo[videoId]?.toSet().orEmpty()
+
         if (!forceRefresh) {
             streamCache[cacheKey]?.let { cached ->
-                if (cached.expiresAtMs > now + 60_000L) {
+                if (cached.expiresAtMs > now + 60_000L && cached.url !in excludedUrls) {
                     return@withContext cached
                 }
             }
@@ -678,11 +694,23 @@ class InnerTubeClient(
 
         val errors = mutableListOf<String>()
 
-        // Tier 1: Direct full-length 320/160/96 kbps AAC MP4 via JioSaavn API
-        // (Zero PoToken, zero 1MB CDN range cutoff, instant seeking across entire track)
+        // Tier 1A: Exact JioSaavn lookup by ID for `saavn_<id>` tracks (Trending & JioSaavn search)
+        if (videoId.startsWith("saavn_")) {
+            try {
+                val exact = jioSaavn.resolveStreamById(videoId, quality, excludedUrls)
+                if (exact != null) {
+                    streamCache[cacheKey] = exact
+                    return@withContext exact
+                }
+            } catch (e: Exception) {
+                errors.add("JioSaavnId: ${e.message}")
+            }
+        }
+
+        // Tier 1B: Direct full-length 320/160/96 kbps AAC MP4 via JioSaavn search (with bitrate fallback & Range probe)
         if (title.isNotBlank()) {
             try {
-                val saavnStream = jioSaavn.resolveStream(title, artist, durationMs, quality)
+                val saavnStream = jioSaavn.resolveStream(title, artist, durationMs, quality, excludedUrls)
                 if (saavnStream != null) {
                     streamCache[cacheKey] = saavnStream
                     return@withContext saavnStream
@@ -692,12 +720,12 @@ class InnerTubeClient(
             }
         }
 
-        // Tier 2: YouTube Music InnerTube (ANDROID_VR 1.65.10 / ANDROID / IOS with visitorData)
+        // Tier 2: YouTube Music InnerTube (ANDROID_VR / ANDROID / IOS with visitorData + progressive fallback)
         if (!videoId.startsWith("saavn_")) {
             val vd = ensureVisitorData()
             for (profile in PLAYER_PROFILES) {
                 try {
-                    val stream = fetchStreamWithProfile(videoId, profile, quality, vd)
+                    val stream = fetchStreamWithProfile(videoId, profile, quality, vd, excludedUrls)
                     if (stream != null) {
                         streamCache[cacheKey] = stream
                         return@withContext stream
@@ -706,12 +734,25 @@ class InnerTubeClient(
                     errors.add("${profile.clientName}: ${e.message}")
                 }
             }
+
+            // Tier 3: Piped API fallback across public instances
+            for (baseUrl in PIPED_INSTANCES) {
+                try {
+                    val pipedStream = fetchStreamFromPiped(baseUrl, videoId, quality, excludedUrls)
+                    if (pipedStream != null) {
+                        streamCache[cacheKey] = pipedStream
+                        return@withContext pipedStream
+                    }
+                } catch (e: Exception) {
+                    errors.add("Piped: ${e.message}")
+                }
+            }
         }
 
-        // Tier 3: Audius Open Network fallback (verified HTTP 206 full-track streaming)
+        // Tier 4: Audius Open Network fallback (verified reachable + artist-aware match)
         if (title.isNotBlank()) {
             try {
-                val audiusStream = jioSaavn.resolveAudiusFallback(title, artist)
+                val audiusStream = jioSaavn.resolveAudiusFallback(title, artist, excludedUrls)
                 if (audiusStream != null) {
                     streamCache[cacheKey] = audiusStream
                     return@withContext audiusStream
@@ -721,6 +762,10 @@ class InnerTubeClient(
             }
         }
 
+        // If every excluded URL exhausted all tiers, clear the blacklist once so user can retry cleanly
+        if (excludedUrls.isNotEmpty()) {
+            failedUrlsByVideo.remove(videoId)
+        }
         throw IllegalStateException("Unable to resolve playable audio stream for $videoId (${errors.take(3).joinToString("; ")})")
     }
 
@@ -728,8 +773,12 @@ class InnerTubeClient(
         videoId: String,
         profile: ClientProfile,
         quality: AudioQuality,
-        visitorId: String?
+        visitorId: String?,
+        excludedUrls: Set<String>
     ): ResolvedStream? {
+        val deviceCountry = java.util.Locale.getDefault().country
+            .takeIf { it.length == 2 }?.uppercase() ?: "IN"
+
         val body = buildJsonObject {
             putJsonObject("context") {
                 putJsonObject("client") {
@@ -742,7 +791,7 @@ class InnerTubeClient(
                     profile.osVersion?.let { put("osVersion", it) }
                     visitorId?.let { put("visitorData", it) }
                     put("hl", "en")
-                    put("gl", "US")
+                    put("gl", deviceCountry)
                     put("utcOffsetMinutes", 0)
                 }
             }
@@ -770,44 +819,67 @@ class InnerTubeClient(
             val streamingData = root.obj("streamingData") ?: return null
             val expiresInSec = streamingData.str("expiresInSeconds")?.toLongOrNull() ?: 18_000L
             val adaptiveFormats = streamingData.arr("adaptiveFormats").orEmpty()
+            val progressiveFormats = streamingData.arr("formats").orEmpty()
 
             val audioCandidates = adaptiveFormats.mapNotNull { el ->
                 val f = el.obj() ?: return@mapNotNull null
                 val mime = f.str("mimeType") ?: return@mapNotNull null
                 if (!mime.startsWith("audio/")) return@mapNotNull null
                 val url = f.str("url") ?: return@mapNotNull null
-                if (url.isBlank()) return@mapNotNull null
+                if (url.isBlank() || url in excludedUrls) return@mapNotNull null
                 val bitrate = f.int("bitrate") ?: f.int("averageBitrate") ?: 0
                 val contentLength = f.str("contentLength")?.toLongOrNull() ?: -1L
                 AudioCandidate(url = url, mimeType = mime, bitrate = bitrate, contentLength = contentLength)
             }
 
-            if (audioCandidates.isEmpty()) return null
-            val picked = pickBestAudio(audioCandidates, quality)
-            return ResolvedStream(
-                url = picked.url,
-                mimeType = picked.mimeType.substringBefore(";"),
-                bitrate = picked.bitrate,
-                contentLength = picked.contentLength,
-                userAgent = profile.userAgent,
-                expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L
-            )
+            // Fallback to progressive formats (audio+video MP4, ExoPlayer plays audio seamlessly) if audio-only is absent
+            val fallbackCandidates = if (audioCandidates.isNotEmpty()) emptyList() else {
+                progressiveFormats.mapNotNull { el ->
+                    val f = el.obj() ?: return@mapNotNull null
+                    val mime = f.str("mimeType") ?: return@mapNotNull null
+                    val url = f.str("url") ?: return@mapNotNull null
+                    if (url.isBlank() || url in excludedUrls) return@mapNotNull null
+                    val bitrate = f.int("bitrate") ?: f.int("averageBitrate") ?: 0
+                    val contentLength = f.str("contentLength")?.toLongOrNull() ?: -1L
+                    AudioCandidate(url = url, mimeType = mime, bitrate = bitrate, contentLength = contentLength)
+                }
+            }
+
+            val allOrdered = orderCandidates(audioCandidates.ifEmpty { fallbackCandidates }, quality)
+            for (picked in allOrdered.take(3)) {
+                if (jioSaavn.verifyPlayableUrl(picked.url, profile.userAgent)) {
+                    return ResolvedStream(
+                        url = picked.url,
+                        mimeType = picked.mimeType.substringBefore(";"),
+                        bitrate = picked.bitrate,
+                        contentLength = picked.contentLength,
+                        userAgent = profile.userAgent,
+                        expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L
+                    )
+                }
+            }
+            return null
         }
     }
 
     private fun fetchStreamFromPiped(
         baseUrl: String,
         videoId: String,
-        quality: AudioQuality
+        quality: AudioQuality,
+        excludedUrls: Set<String>
     ): ResolvedStream? {
+        val pipedClient = httpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
         val req = Request.Builder()
             .url("$baseUrl/streams/$videoId")
             .header("User-Agent", WEB_USER_AGENT)
             .build()
-        httpClient.newCall(req).execute().use { response ->
+        pipedClient.newCall(req).execute().use { response ->
             if (!response.isSuccessful) return null
             val text = response.body?.string().orEmpty()
-            val root = json.parseToJsonElement(text).jsonObject
+            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
             val streams = root.arr("audioStreams").orEmpty()
             val candidates = streams.mapNotNull { el ->
                 val o = el.obj() ?: return@mapNotNull null
@@ -815,31 +887,34 @@ class InnerTubeClient(
                 val mime = o.str("mimeType") ?: "audio/mp4"
                 val bitrate = o.int("bitrate") ?: 0
                 val size = o.long("contentLength") ?: -1L
-                if (url.isBlank()) return@mapNotNull null
+                if (url.isBlank() || url in excludedUrls) return@mapNotNull null
                 AudioCandidate(url = url, mimeType = mime, bitrate = bitrate, contentLength = size)
             }
-            if (candidates.isEmpty()) return null
-            val picked = pickBestAudio(candidates, quality)
-            return ResolvedStream(
-                url = picked.url,
-                mimeType = picked.mimeType.substringBefore(";"),
-                bitrate = picked.bitrate,
-                contentLength = picked.contentLength,
-                userAgent = WEB_USER_AGENT,
-                expiresAtMs = System.currentTimeMillis() + 3_600_000L
-            )
+            for (picked in orderCandidates(candidates, quality).take(2)) {
+                if (jioSaavn.verifyPlayableUrl(picked.url, WEB_USER_AGENT)) {
+                    return ResolvedStream(
+                        url = picked.url,
+                        mimeType = picked.mimeType.substringBefore(";"),
+                        bitrate = picked.bitrate,
+                        contentLength = picked.contentLength,
+                        userAgent = WEB_USER_AGENT,
+                        expiresAtMs = System.currentTimeMillis() + 3_600_000L
+                    )
+                }
+            }
+            return null
         }
     }
 
-    private fun pickBestAudio(candidates: List<AudioCandidate>, quality: AudioQuality): AudioCandidate {
+    private fun orderCandidates(candidates: List<AudioCandidate>, quality: AudioQuality): List<AudioCandidate> {
         val targetBps = quality.targetBitrateKbps * 1000
         return when (quality) {
-            AudioQuality.LOW -> candidates.minByOrNull { it.bitrate } ?: candidates.first()
-            AudioQuality.MEDIUM -> candidates.minByOrNull { kotlin.math.abs(it.bitrate - targetBps) } ?: candidates.first()
+            AudioQuality.LOW -> candidates.sortedBy { it.bitrate }
+            AudioQuality.MEDIUM -> candidates.sortedBy { kotlin.math.abs(it.bitrate - targetBps) }
             AudioQuality.HIGH -> candidates.sortedWith(
                 compareByDescending<AudioCandidate> { it.mimeType.contains("mp4", ignoreCase = true) || it.mimeType.contains("opus", ignoreCase = true) }
                     .thenByDescending { it.bitrate }
-            ).first()
+            )
         }
     }
 
@@ -1076,6 +1151,12 @@ class InnerTubeClient(
     companion object {
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
+
+        private val PIPED_INSTANCES = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://pipedapi.adminforge.de",
+            "https://pipedapi.leptons.xyz"
+        )
 
         private val PLAYER_PROFILES = listOf(
             ClientProfile(

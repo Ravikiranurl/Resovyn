@@ -365,12 +365,13 @@ fun FullPlayerOverlay(
                         .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.error.copy(alpha = 0.22f).compositeOver(Color(0xFF0E0E13)))
                         .border(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f).compositeOver(Color(0xFF0E0E13)), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(err, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFC2C2), modifier = Modifier.weight(1f))
                     TextButton(onClick = onRetry) { Text("Retry", color = Color.White) }
+                    TextButton(onClick = onSkipNext) { Text("Next", color = extra.accent) }
                 }
             }
 
