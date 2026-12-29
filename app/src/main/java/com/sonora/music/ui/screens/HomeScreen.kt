@@ -246,10 +246,12 @@ fun HomeScreen(
                 // Quick 2×3 Music grid (All view only)
                 if (filter == HomeFilter.ALL && quickSongs.isNotEmpty()) {
                     item(key = "quick_grid") {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeader(title = "Quick Picks", subtitle = "Tap any track to play instantly")
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                             quickSongs.chunked(2).forEach { pair ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
