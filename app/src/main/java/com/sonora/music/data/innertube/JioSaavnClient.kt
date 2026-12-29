@@ -201,7 +201,8 @@ class JioSaavnClient(
                     contentLength = -1L,
                     userAgent = DESKTOP_UA,
                     expiresAtMs = System.currentTimeMillis() + 3_600_000L,
-                    headers = mapOf("Referer" to SAAVN_REFERER)
+                    headers = mapOf("Referer" to SAAVN_REFERER),
+                    sourceLabel = "AAC ${bitrate / 1000} kbps"
                 )
             }
         }
@@ -257,7 +258,8 @@ class JioSaavnClient(
                     bitrate = 320_000,
                     contentLength = -1L,
                     userAgent = DESKTOP_UA,
-                    expiresAtMs = System.currentTimeMillis() + 1_800_000L
+                    expiresAtMs = System.currentTimeMillis() + 1_800_000L,
+                    sourceLabel = "Audius HQ"
                 )
             }
         }

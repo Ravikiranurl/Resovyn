@@ -43,6 +43,7 @@ data class PlayerUiState(
     val repeatMode: PlaybackRepeatMode = PlaybackRepeatMode.OFF,
     val playbackSpeed: Float = 1.0f,
     val errorMessage: String? = null,
+    val activeSourceLabel: String? = null,
     val sleepTimerOption: SleepTimerOption = SleepTimerOption.OFF,
     val sleepTimerRemainingSec: Int = 0
 )
@@ -100,15 +101,26 @@ class MusicPlayerController(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val prevId = _state.value.currentSong?.id
             if (pauseAfterTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 mediaController?.pause()
                 cancelSleepTimer()
             }
-            autoRetryCount = 0
-            lastErrorSongId = null
+            if (mediaItem?.mediaId != prevId) {
+                autoRetryCount = 0
+                lastErrorSongId = null
+            }
             syncFromController()
             _state.value.currentSong?.let { song ->
-                _state.update { it.copy(errorMessage = null, positionMs = 0L) }
+                if (song.id != prevId) {
+                    _state.update {
+                        it.copy(
+                            errorMessage = null,
+                            positionMs = 0L,
+                            activeSourceLabel = if (song.isLocal) "On Device" else null
+                        )
+                    }
+                }
                 if (lastRecordedSongId != song.id) {
                     lastRecordedSongId = song.id
                     scope.launch { repository.recordPlay(song) }
@@ -125,6 +137,12 @@ class MusicPlayerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val combinedMsg = error.cause?.message.orEmpty() + " " + error.message.orEmpty()
+            if (combinedMsg.contains(SonoraPlaybackService.HLS_REDIRECT_MARKER)) {
+                // Silent instant swap to SoundCloud HLS MediaSource in SonoraPlaybackService
+                _state.update { it.copy(isBuffering = true, errorMessage = null) }
+                return
+            }
             val songId = _state.value.currentSong?.id
             if (songId != null && songId != lastErrorSongId) {
                 lastErrorSongId = songId
@@ -136,7 +154,7 @@ class MusicPlayerController(
                     it.copy(
                         isBuffering = true,
                         isPlaying = false,
-                        errorMessage = "Switching audio source ($autoRetryCount/$MAX_AUTO_RETRIES)..."
+                        errorMessage = "Finding best stream ($autoRetryCount/$MAX_AUTO_RETRIES)..."
                     )
                 }
                 scope.launch {
@@ -150,7 +168,7 @@ class MusicPlayerController(
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
-                        errorMessage = "Couldn't play this track. Tap Retry or skip to next."
+                        errorMessage = "Couldn't play this track. Tap Retry or Next."
                     )
                 }
             }
@@ -159,6 +177,13 @@ class MusicPlayerController(
 
     init {
         connect()
+        scope.launch {
+            PlaybackSourceBus.sourceLabel.collect { pair ->
+                if (pair != null && pair.first == _state.value.currentSong?.id) {
+                    _state.update { it.copy(activeSourceLabel = pair.second) }
+                }
+            }
+        }
     }
 
     fun connect() {

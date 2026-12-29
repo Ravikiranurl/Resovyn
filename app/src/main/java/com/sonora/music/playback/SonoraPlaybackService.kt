@@ -8,6 +8,10 @@ import androidx.annotation.OptIn
 import android.content.Context
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -32,6 +36,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -39,6 +46,15 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+object PlaybackSourceBus {
+    private val _sourceLabel = MutableStateFlow<Pair<String, String>?>(null)
+    val sourceLabel: StateFlow<Pair<String, String>?> = _sourceLabel.asStateFlow()
+
+    fun emit(songId: String, label: String) {
+        _sourceLabel.value = songId to label
+    }
+}
 
 @OptIn(UnstableApi::class)
 class SonoraPlaybackService : MediaSessionService() {
@@ -52,6 +68,7 @@ class SonoraPlaybackService : MediaSessionService() {
     private var currentQuality: AudioQuality = AudioQuality.HIGH
     private val lastResolvedUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val forceRefreshNext = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val pendingHlsSwap = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -77,10 +94,11 @@ class SonoraPlaybackService : MediaSessionService() {
                     app.repository.downloadManager.getLocalFilePath(videoId)
                 }
                 if (localPath != null) {
+                    PlaybackSourceBus.emit(videoId, "Offline")
                     return@Factory dataSpec.withUri(Uri.fromFile(File(localPath)))
                 }
 
-                // Otherwise resolve live stream URL via 4-tier verified resolver
+                // Otherwise resolve live stream URL via verified multi-tier resolver
                 val title = uri.getQueryParameter("title").orEmpty()
                 val artist = uri.getQueryParameter("artist").orEmpty()
                 val durMs = uri.getQueryParameter("dur")?.toLongOrNull() ?: 0L
@@ -96,6 +114,14 @@ class SonoraPlaybackService : MediaSessionService() {
                     )
                 }
                 lastResolvedUrl[videoId] = resolved.url
+                PlaybackSourceBus.emit(videoId, resolved.sourceLabel)
+
+                // If stream is HLS (.m3u8, e.g., SoundCloud), signal instant MediaItem swap so HlsMediaSource is used
+                if (resolved.isHls) {
+                    pendingHlsSwap[videoId] = resolved.url
+                    throw IOException("$HLS_REDIRECT_MARKER:$videoId")
+                }
+
                 val headers = buildMap {
                     put("User-Agent", resolved.userAgent)
                     putAll(resolved.headers)
@@ -146,6 +172,29 @@ class SonoraPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                val msg = error.cause?.message.orEmpty() + " " + error.message.orEmpty()
+                val idx = player.currentMediaItemIndex
+                val currentItem = player.currentMediaItem ?: return
+                val videoId = currentItem.mediaId
+                val hlsUrl = pendingHlsSwap.remove(videoId)
+                if (hlsUrl != null && idx >= 0 && msg.contains(HLS_REDIRECT_MARKER)) {
+                    serviceScope.launch {
+                        val hlsItem = MediaItem.Builder()
+                            .setMediaId(currentItem.mediaId)
+                            .setUri(Uri.parse(hlsUrl))
+                            .setMimeType(MimeTypes.APPLICATION_M3U8)
+                            .setMediaMetadata(currentItem.mediaMetadata)
+                            .build()
+                        player.replaceMediaItem(idx, hlsItem)
+                        player.prepare()
+                        player.play()
+                    }
+                }
+            }
+        })
 
         // Preload persisted audio settings immediately (works even when launched from Bluetooth/notification)
         serviceScope.launch {
@@ -242,6 +291,7 @@ class SonoraPlaybackService : MediaSessionService() {
     companion object {
         const val SONORA_SCHEME = "sonora"
         const val SONORA_HOST = "stream"
+        const val HLS_REDIRECT_MARKER = "SONORA_HLS_REDIRECT"
         const val CMD_SET_SKIP_SILENCE = "com.sonora.music.SET_SKIP_SILENCE"
         const val CMD_SET_QUALITY = "com.sonora.music.SET_QUALITY"
         const val CMD_SET_EQ = "com.sonora.music.SET_EQ"

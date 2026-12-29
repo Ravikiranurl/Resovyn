@@ -51,7 +51,9 @@ data class ResolvedStream(
     val contentLength: Long,
     val userAgent: String,
     val expiresAtMs: Long,
-    val headers: Map<String, String> = emptyMap()
+    val headers: Map<String, String> = emptyMap(),
+    val sourceLabel: String = "Stream",
+    val isHls: Boolean = false
 )
 
 class InnerTubeClient(
@@ -720,7 +722,7 @@ class InnerTubeClient(
             }
         }
 
-        // Tier 2: YouTube Music InnerTube (ANDROID_VR / ANDROID / IOS with visitorData + progressive fallback)
+        // Tier 2: YouTube Music InnerTube (ANDROID_VR / ANDROID / IOS — works on unblocked residential IPs)
         if (!videoId.startsWith("saavn_")) {
             val vd = ensureVisitorData()
             for (profile in PLAYER_PROFILES) {
@@ -734,18 +736,18 @@ class InnerTubeClient(
                     errors.add("${profile.clientName}: ${e.message}")
                 }
             }
+        }
 
-            // Tier 3: Piped API fallback across public instances
-            for (baseUrl in PIPED_INSTANCES) {
-                try {
-                    val pipedStream = fetchStreamFromPiped(baseUrl, videoId, quality, excludedUrls)
-                    if (pipedStream != null) {
-                        streamCache[cacheKey] = pipedStream
-                        return@withContext pipedStream
-                    }
-                } catch (e: Exception) {
-                    errors.add("Piped: ${e.message}")
+        // Tier 3: SoundCloud Public API v2 (full-length MP3 or HLS AAC MP4 — huge anime/AMV/remix/indie catalog!)
+        if (title.isNotBlank()) {
+            try {
+                val scStream = soundCloud.resolveStream(title, artist, durationMs, excludedUrls)
+                if (scStream != null) {
+                    streamCache[cacheKey] = scStream
+                    return@withContext scStream
                 }
+            } catch (e: Exception) {
+                errors.add("SoundCloud: ${e.message}")
             }
         }
 
@@ -854,7 +856,8 @@ class InnerTubeClient(
                         bitrate = picked.bitrate,
                         contentLength = picked.contentLength,
                         userAgent = profile.userAgent,
-                        expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L
+                        expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L,
+                        sourceLabel = "YouTube"
                     )
                 }
             }

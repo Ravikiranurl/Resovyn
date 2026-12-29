@@ -72,7 +72,10 @@ class OfflineDownloadManager(
                     artist = song.displayArtist,
                     durationMs = song.durationMs
                 )
-                val ext = if (resolved.mimeType.contains("webm")) "webm" else "m4a"
+                if (resolved.isHls) {
+                    throw IllegalStateException("HLS stream cannot be saved offline directly")
+                }
+                val ext = if (resolved.mimeType.contains("webm")) "webm" else if (resolved.mimeType.contains("mpeg")) "mp3" else "m4a"
                 val outFile = File(downloadsDir, "${song.id}.$ext")
                 val tmpFile = File(downloadsDir, "${song.id}.tmp")
 

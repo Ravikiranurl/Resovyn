@@ -54,9 +54,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.domain.DetailType
@@ -491,18 +493,18 @@ private fun CrispBottomBar(
             .background(extra.navBarBackground)
             .navigationBarsPadding()
     ) {
-        HorizontalDivider(color = extra.hairline, thickness = 0.6.dp)
+        HorizontalDivider(color = extra.hairline, thickness = 0.7.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = 8.dp),
+                .height(66.dp)
+                .padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = activeTab == tab
-                val tint = if (selected) MaterialTheme.colorScheme.onBackground else extra.textMuted
+                val tint = if (selected) extra.accent else extra.textMuted
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -515,17 +517,31 @@ private fun CrispBottomBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.label,
-                        tint = tint,
-                        modifier = Modifier.size(23.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .width(if (selected) 52.dp else 36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) extra.accent.copy(alpha = 0.16f).compositeOver(extra.navBarBackground)
+                                else Color.Transparent
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.label,
+                            tint = tint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tint
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium
+                        ),
+                        color = if (selected) MaterialTheme.colorScheme.onBackground else extra.textMuted
                     )
                 }
             }

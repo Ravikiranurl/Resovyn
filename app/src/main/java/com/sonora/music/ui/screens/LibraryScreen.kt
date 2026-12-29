@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,15 +29,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,8 +49,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -90,6 +94,7 @@ fun LibraryScreen(
 ) {
     val context = LocalContext.current
     val extra = LocalSonoraColors.current
+    val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableStateOf(LibraryTab.OVERVIEW) }
 
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -116,14 +121,14 @@ fun LibraryScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Transparent),
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(
-            top = 12.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 24.dp
+            top = 10.dp,
+            bottom = bottomPadding.calculateBottomPadding() + 26.dp
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header
+        // Header with sleek "+ New" pill button
         item {
             Row(
                 modifier = Modifier
@@ -132,15 +137,37 @@ fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Library", style = MaterialTheme.typography.displaySmall)
-                IconButton(
-                    onClick = onCreatePlaylist,
+                Column {
+                    Text(
+                        "Library",
+                        style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        "${playlists.size} playlists • $downloadCount offline",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extra.textMuted
+                    )
+                }
+                Row(
                     modifier = Modifier
-                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(extra.accent.copy(alpha = 0.16f))
+                        .background(extra.accent.copy(alpha = 0.16f).compositeOver(extra.surfaceElevated))
+                        .border(0.8.dp, extra.accent.copy(alpha = 0.45f), CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCreatePlaylist()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, "New playlist", tint = extra.accent)
+                    Icon(Icons.Rounded.Add, "New playlist", tint = extra.accent, modifier = Modifier.size(18.dp))
+                    Text(
+                        "New",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = extra.accent
+                    )
                 }
             }
         }
@@ -153,19 +180,23 @@ fun LibraryScreen(
             ) {
                 items(LibraryTab.entries) { tab ->
                     val selected = activeTab == tab
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) extra.accent else extra.surfaceElevated,
+                    Box(
                         modifier = Modifier
-                            .border(1.dp, if (selected) extra.accent else extra.hairline, CircleShape)
                             .clip(CircleShape)
-                            .clickable { activeTab = tab }
+                            .background(if (selected) extra.accent else extra.surfaceElevated)
+                            .border(0.75.dp, if (selected) extra.accent else extra.hairline, CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeTab = tab
+                            }
+                            .padding(horizontal = 16.dp, vertical = 7.dp)
                     ) {
                         Text(
                             text = tab.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground
                         )
                     }
                 }
@@ -174,6 +205,7 @@ fun LibraryScreen(
 
         when (activeTab) {
             LibraryTab.OVERVIEW -> {
+                // Hero Collection Cards
                 item {
                     Row(
                         modifier = Modifier
@@ -183,9 +215,9 @@ fun LibraryScreen(
                     ) {
                         LibraryFeatureCard(
                             title = "Liked Songs",
-                            subtitle = "$likedCount tracks",
+                            subtitle = "$likedCount ${if (likedCount == 1) "track" else "tracks"}",
                             icon = Icons.Rounded.Favorite,
-                            gradientColors = listOf(Color(0xFF4C2A85), Color(0xFF1A1426)),
+                            gradientColors = listOf(Color(0xFF6B3AA8), Color(0xFF2B1745)),
                             onClick = onOpenLiked,
                             modifier = Modifier.weight(1f)
                         )
@@ -193,10 +225,53 @@ fun LibraryScreen(
                             title = "Downloads",
                             subtitle = "$downloadCount offline",
                             icon = Icons.Rounded.DownloadDone,
-                            gradientColors = listOf(Color(0xFF1E3A5F), Color(0xFF101B29)),
+                            gradientColors = listOf(Color(0xFF1E5680), Color(0xFF10283D)),
                             onClick = onOpenDownloads,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                }
+
+                // Compact On-Device Banner Row
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(extra.surfaceElevated)
+                            .border(0.8.dp, extra.hairline, RoundedCornerShape(16.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeTab = LibraryTab.LOCAL
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(extra.accent.copy(alpha = 0.16f).compositeOver(extra.surfaceElevated)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, null, tint = extra.accent, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "On Device Audio",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                if (hasAudioPermission) "${localSongs.size} MP3 / FLAC / M4A files found"
+                                else "Tap to grant permission and scan local files",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extra.textMuted
+                            )
+                        }
+                        Icon(Icons.Rounded.ChevronRight, null, tint = extra.textMuted, modifier = Modifier.size(20.dp))
                     }
                 }
 
@@ -205,11 +280,15 @@ fun LibraryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Your Playlists", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "Your Playlists",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
                         Text(
                             text = "${playlists.size}",
                             style = MaterialTheme.typography.labelLarge,
@@ -238,8 +317,9 @@ fun LibraryScreen(
                     item {
                         Text(
                             text = "Recently Played",
-                            style = MaterialTheme.typography.headlineSmall,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)
                         )
                     }
                     items(recentlyPlayed.take(6), key = { "lib_recent_${it.id}" }) { song ->
@@ -342,21 +422,50 @@ private fun LibraryFeatureCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val extra = LocalSonoraColors.current
-    Column(
+    Box(
         modifier = modifier
-            .height(112.dp)
+            .height(116.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(Brush.linearGradient(gradientColors))
-            .border(1.dp, extra.hairline, RoundedCornerShape(18.dp))
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .padding(16.dp)
     ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.18f),
+            modifier = Modifier
+                .size(62.dp)
+                .align(Alignment.BottomEnd)
+                .offset(x = 10.dp, y = 12.dp)
+        )
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Column {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 1
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.80f)
+                )
+            }
         }
     }
 }
@@ -370,19 +479,29 @@ private fun PlaylistListRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(extra.surfaceElevated)
+            .border(0.7.dp, extra.hairline, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ArtworkImage(
             url = playlist.thumbnailUrl,
             contentDescription = playlist.name,
-            modifier = Modifier.size(56.dp),
-            shape = RoundedCornerShape(12.dp)
+            modifier = Modifier.size(52.dp),
+            shape = RoundedCornerShape(10.dp)
         )
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(13.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(playlist.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                playlist.name,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = "${playlist.songCount} ${if (playlist.songCount == 1) "song" else "songs"}",
@@ -390,5 +509,6 @@ private fun PlaylistListRow(
                 color = extra.textMuted
             )
         }
+        Icon(Icons.Rounded.ChevronRight, null, tint = extra.textMuted, modifier = Modifier.size(18.dp))
     }
 }

@@ -81,10 +81,10 @@ fun FloatingMiniPlayer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(18.dp))
                     .background(extra.miniPlayerBackground)
-                    .border(0.8.dp, extra.hairline, RoundedCornerShape(14.dp))
+                    .border(0.8.dp, extra.hairline, RoundedCornerShape(18.dp))
                     .pointerInput(song.id) {
                         detectHorizontalDragGestures(
                             onHorizontalDrag = { _, delta -> dragX += delta },
@@ -114,7 +114,7 @@ fun FloatingMiniPlayer(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AnimatedContent(
@@ -131,10 +131,10 @@ fun FloatingMiniPlayer(
                                 url = target.thumbnailUrl,
                                 contentDescription = target.title,
                                 modifier = Modifier.size(44.dp),
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(11.dp),
                                 iconSize = 18.dp
                             )
-                            Spacer(Modifier.width(11.dp))
+                            Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = target.title,
@@ -147,6 +147,7 @@ fun FloatingMiniPlayer(
                                     text = when {
                                         playerState.errorMessage != null -> playerState.errorMessage
                                         playerState.isBuffering && !playerState.isPlaying -> "Loading track..."
+                                        playerState.activeSourceLabel != null -> "${target.displayArtist} • ${playerState.activeSourceLabel}"
                                         else -> target.displayArtist
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -158,30 +159,36 @@ fun FloatingMiniPlayer(
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTogglePlayPause()
-                        },
+                    Spacer(Modifier.width(8.dp))
+
+                    Box(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onBackground)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTogglePlayPause()
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         if (playerState.isBuffering && !playerState.isPlaying) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(19.dp),
+                                modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = extra.accent
+                                color = MaterialTheme.colorScheme.background
                             )
                         } else {
                             Icon(
                                 imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                                tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(25.dp)
+                                tint = MaterialTheme.colorScheme.background,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
+
+                    Spacer(Modifier.width(4.dp))
 
                     IconButton(
                         onClick = {
@@ -200,17 +207,17 @@ fun FloatingMiniPlayer(
                     }
                 }
 
-                // Crisp 2dp progress bar
+                // Crisp 2.5dp accent progress bar
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.dp)
+                        .height(2.5.dp)
                         .background(extra.hairline)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progress)
-                            .height(2.dp)
+                            .height(2.5.dp)
                             .background(extra.accent)
                     )
                 }
