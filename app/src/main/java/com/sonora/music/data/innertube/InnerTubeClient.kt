@@ -72,6 +72,7 @@ class InnerTubeClient(
     private val streamCache = ConcurrentHashMap<String, ResolvedStream>()
     private val failedUrlsByVideo = ConcurrentHashMap<String, MutableSet<String>>()
     private val jioSaavn = JioSaavnClient(httpClient)
+    private val soundCloud = SoundCloudClient(httpClient)
 
     fun invalidateStreamCache(videoId: String, failedUrl: String? = null) {
         streamCache.keys.removeIf { it.startsWith("${videoId}_") }
