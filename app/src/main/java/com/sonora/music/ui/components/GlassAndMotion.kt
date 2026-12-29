@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
+import com.sonora.music.ui.theme.LocalSonoraColors
 
 /**
  * Crisp, zero-lag native click with subtle haptic feedback.
@@ -56,8 +57,8 @@ fun AnimatedEntrance(
 }
 
 /**
- * Clean, solid, zero-blur OLED elevated card with razor-sharp 0.5dp border.
- * Keeps the component name for fast drop-in use across the app without any GPU blur cost.
+ * Clean, solid, zero-blur OLED elevated card with razor-sharp hairline border.
+ * Keeps the component name for fast drop-in use across the app without any GPU blur or alpha bleed.
  */
 @Composable
 fun GlassCard(
@@ -69,19 +70,15 @@ fun GlassCard(
     elevation: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val bg = when {
-        tint != Color.Unspecified -> tint
-        isLight -> Color(0xFFF4F4F7)
-        else -> Color(0xFF121216)
-    }
-    val borderColor = if (isLight) Color(0xFFE4E4EA) else Color(0xFF23232A)
+    val extra = LocalSonoraColors.current
+    val bg = if (tint != Color.Unspecified) tint else extra.surfaceElevated
+    val borderColor = extra.hairline
 
     Box(
         modifier = modifier
             .clip(shape)
             .background(bg)
-            .border(width = 0.6.dp, color = borderColor, shape = shape),
+            .border(width = 0.75.dp, color = borderColor, shape = shape),
         content = content
     )
 }
@@ -102,9 +99,9 @@ fun AuroraAmbientBackground(
 }
 
 /**
- * Lightweight static skeleton brush (zero infinite shimmer animation overhead).
+ * Lightweight solid skeleton brush (zero infinite shimmer animation overhead, zero alpha wash).
  */
 @Composable
 fun rememberGlassShimmerBrush(): Brush {
-    return SolidColor(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+    return SolidColor(MaterialTheme.colorScheme.surfaceVariant)
 }

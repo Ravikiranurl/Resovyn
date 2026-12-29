@@ -83,8 +83,8 @@ fun FloatingMiniPlayer(
                     .fillMaxWidth()
                     .padding(horizontal = 10.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(extra.surfaceElevated)
-                    .border(0.6.dp, extra.hairline, RoundedCornerShape(14.dp))
+                    .background(extra.miniPlayerBackground)
+                    .border(0.8.dp, extra.hairline, RoundedCornerShape(14.dp))
                     .pointerInput(song.id) {
                         detectHorizontalDragGestures(
                             onHorizontalDrag = { _, delta -> dragX += delta },
@@ -144,9 +144,13 @@ fun FloatingMiniPlayer(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = target.displayArtist,
+                                    text = when {
+                                        playerState.errorMessage != null -> playerState.errorMessage
+                                        playerState.isBuffering && !playerState.isPlaying -> "Loading track..."
+                                        else -> target.displayArtist
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = extra.textMuted,
+                                    color = if (playerState.errorMessage != null) MaterialTheme.colorScheme.error else extra.textMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

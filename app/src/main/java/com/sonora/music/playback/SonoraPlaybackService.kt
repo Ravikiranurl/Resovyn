@@ -5,16 +5,19 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
+import android.content.Context
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -25,6 +28,12 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.sonora.music.MainActivity
 import com.sonora.music.SonoraApp
 import com.sonora.music.domain.AudioQuality
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import java.io.File
@@ -37,9 +46,12 @@ class SonoraPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
     private val audioEffects = AudioEffectsManager()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     @Volatile
     private var currentQuality: AudioQuality = AudioQuality.HIGH
+    private val lastResolvedUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val forceRefreshNext = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -68,23 +80,29 @@ class SonoraPlaybackService : MediaSessionService() {
                     return@Factory dataSpec.withUri(Uri.fromFile(File(localPath)))
                 }
 
-                // Otherwise resolve live stream URL via 3-tier resolver (JioSaavn -> InnerTube -> Audius)
+                // Otherwise resolve live stream URL via 4-tier verified resolver
                 val title = uri.getQueryParameter("title").orEmpty()
                 val artist = uri.getQueryParameter("artist").orEmpty()
                 val durMs = uri.getQueryParameter("dur")?.toLongOrNull() ?: 0L
+                val forceRefresh = forceRefreshNext.remove(videoId)
                 val resolved = runBlocking {
                     app.repository.innerTube.resolveAudioStream(
                         videoId = videoId,
                         quality = currentQuality,
-                        forceRefresh = false,
+                        forceRefresh = forceRefresh,
                         title = title,
                         artist = artist,
                         durationMs = durMs
                     )
                 }
+                lastResolvedUrl[videoId] = resolved.url
+                val headers = buildMap {
+                    put("User-Agent", resolved.userAgent)
+                    putAll(resolved.headers)
+                }
                 dataSpec.buildUpon()
                     .setUri(Uri.parse(resolved.url))
-                    .setHttpRequestHeaders(mapOf("User-Agent" to resolved.userAgent))
+                    .setHttpRequestHeaders(headers)
                     .build()
             } else {
                 dataSpec
@@ -106,7 +124,22 @@ class SonoraPlaybackService : MediaSessionService() {
             )
             .build()
 
-        player = ExoPlayer.Builder(this)
+        // Inject Sonora's built-in DSP equalizer directly into ExoPlayer's AudioSink PCM chain
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(audioEffects.processor))
+                    .build()
+            }
+        }
+
+        player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
@@ -114,12 +147,15 @@ class SonoraPlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
-        audioEffects.attachToSession(player.audioSessionId)
-        player.addListener(object : Player.Listener {
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                audioEffects.attachToSession(audioSessionId)
+        // Preload persisted audio settings immediately (works even when launched from Bluetooth/notification)
+        serviceScope.launch {
+            runCatching {
+                val saved = app.repository.settings.first()
+                currentQuality = saved.audioQuality
+                player.skipSilenceEnabled = saved.skipSilence
+                audioEffects.applySettings(saved.eqSettings)
             }
-        })
+        }
 
         val sessionActivityPendingIntent = PendingIntent.getActivity(
             this,
@@ -149,14 +185,25 @@ class SonoraPlaybackService : MediaSessionService() {
                             currentQuality = AudioQuality.entries.firstOrNull { it.name == qName }
                                 ?: AudioQuality.HIGH
                         }
+                        CMD_INVALIDATE_AND_RETRY -> {
+                            val videoId = args.getString(ARG_VIDEO_ID)
+                                ?: player.currentMediaItem?.mediaId
+                            if (!videoId.isNullOrBlank()) {
+                                val badUrl = lastResolvedUrl.remove(videoId)
+                                app.repository.innerTube.invalidateStreamCache(videoId, badUrl)
+                                forceRefreshNext.add(videoId)
+                            }
+                            player.prepare()
+                            player.play()
+                        }
                         CMD_SET_EQ -> {
                             val enabled = args.getBoolean(ARG_EQ_ENABLED, false)
                             val presetName = args.getString(ARG_EQ_PRESET)
                             val preset = EqPreset.entries.firstOrNull { it.name == presetName } ?: EqPreset.FLAT
-                            val bands = args.getFloatArray(ARG_EQ_BANDS)?.toList() ?: preset.bandsDb
-                            val bass = args.getInt(ARG_EQ_BASS, 0)
-                            audioEffects.attachToSession(
-                                player.audioSessionId,
+                            val bands = args.getFloatArray(ARG_EQ_BANDS)?.toList()?.takeIf { it.size == 5 }
+                                ?: preset.bandsDb
+                            val bass = args.getInt(ARG_EQ_BASS, 0).coerceIn(0, 100)
+                            audioEffects.applySettings(
                                 EqSettings(
                                     enabled = enabled,
                                     preset = preset,
@@ -182,6 +229,7 @@ class SonoraPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         audioEffects.release()
         mediaSession?.run {
             player.release()
@@ -197,8 +245,10 @@ class SonoraPlaybackService : MediaSessionService() {
         const val CMD_SET_SKIP_SILENCE = "com.sonora.music.SET_SKIP_SILENCE"
         const val CMD_SET_QUALITY = "com.sonora.music.SET_QUALITY"
         const val CMD_SET_EQ = "com.sonora.music.SET_EQ"
+        const val CMD_INVALIDATE_AND_RETRY = "com.sonora.music.INVALIDATE_AND_RETRY"
         const val ARG_ENABLED = "enabled"
         const val ARG_QUALITY = "quality"
+        const val ARG_VIDEO_ID = "video_id"
         const val ARG_EQ_ENABLED = "eq_enabled"
         const val ARG_EQ_PRESET = "eq_preset"
         const val ARG_EQ_BANDS = "eq_bands"

@@ -78,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -150,13 +151,14 @@ fun FullPlayerOverlay(
     val sliderValue = if (isSeeking) seekFraction else realProgress
     val displayPosMs = if (isSeeking) (seekFraction * playerState.durationMs).toLong() else playerState.positionMs
 
-    // Crisp solid OLED background with subtle top accent tint (ZERO blur, ZERO heavy GPU overdraw)
+    // 100% opaque OLED background with composited top accent tint (ZERO bleed-through, ZERO blur)
+    val topPlayerTint = extra.accent.copy(alpha = 0.24f).compositeOver(Color(0xFF0A0A0D))
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    0.0f to extra.accent.copy(alpha = 0.22f),
+                    0.0f to topPlayerTint,
                     0.42f to Color(0xFF0A0A0D),
                     1.0f to Color(0xFF000000)
                 )
@@ -324,7 +326,8 @@ fun FullPlayerOverlay(
                                         onSelectPreset = onSelectEqPreset,
                                         onBandChange = onEqBandChange,
                                         onBassBoostChange = onEqBassBoostChange,
-                                        onReset = onResetEq
+                                        onReset = onResetEq,
+                                        darkSurfaceOnly = true
                                     )
                                 }
                             }
@@ -360,13 +363,15 @@ fun FullPlayerOverlay(
                         .fillMaxWidth()
                         .padding(bottom = 8.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.16f))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.22f).compositeOver(Color(0xFF0E0E13)))
+                        .border(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f).compositeOver(Color(0xFF0E0E13)), RoundedCornerShape(10.dp))
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(err, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB4B4), modifier = Modifier.weight(1f))
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFC2C2), modifier = Modifier.weight(1f))
                     TextButton(onClick = onRetry) { Text("Retry", color = Color.White) }
+                    TextButton(onClick = onSkipNext) { Text("Next", color = extra.accent) }
                 }
             }
 
@@ -530,29 +535,51 @@ fun FullPlayerOverlay(
 
             Spacer(Modifier.height(16.dp))
 
-            // Clean Bottom Utility Tabs: Lyrics | EQ | Audio | Queue
+            // Clean Bottom Utility Tabs: Lyrics | EQ | More | Queue
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF141418))
-                    .border(0.6.dp, Color(0xFF23232B), RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF14141A))
+                    .border(0.8.dp, Color(0xFF262632), RoundedCornerShape(14.dp))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                PlayerTabChip(Icons.Outlined.Lyrics, "Lyrics", activeTab == PlayerPanelTab.LYRICS, Modifier.weight(1f)) {
+                PlayerTabChip(
+                    icon = Icons.Outlined.Lyrics,
+                    label = "Lyrics",
+                    selected = activeTab == PlayerPanelTab.LYRICS,
+                    modifier = Modifier.weight(1f)
+                ) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activeTab = if (activeTab == PlayerPanelTab.LYRICS) PlayerPanelTab.NONE else PlayerPanelTab.LYRICS
                 }
-                PlayerTabChip(Icons.Rounded.Equalizer, "EQ", activeTab == PlayerPanelTab.EQ, Modifier.weight(1f)) {
+                PlayerTabChip(
+                    icon = Icons.Rounded.Equalizer,
+                    label = "EQ",
+                    selected = activeTab == PlayerPanelTab.EQ,
+                    badgeDot = eqSettings.enabled,
+                    modifier = Modifier.weight(1f)
+                ) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activeTab = if (activeTab == PlayerPanelTab.EQ) PlayerPanelTab.NONE else PlayerPanelTab.EQ
                 }
-                PlayerTabChip(Icons.Rounded.Tune, "Audio", activeTab == PlayerPanelTab.AUDIO, Modifier.weight(1f)) {
+                PlayerTabChip(
+                    icon = Icons.Rounded.Tune,
+                    label = "More",
+                    selected = activeTab == PlayerPanelTab.AUDIO,
+                    badgeDot = playerState.sleepTimerOption != SleepTimerOption.OFF || abs(playerState.playbackSpeed - 1f) > 0.05f,
+                    modifier = Modifier.weight(1f)
+                ) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activeTab = if (activeTab == PlayerPanelTab.AUDIO) PlayerPanelTab.NONE else PlayerPanelTab.AUDIO
                 }
-                PlayerTabChip(Icons.AutoMirrored.Outlined.QueueMusic, "Queue", activeTab == PlayerPanelTab.QUEUE, Modifier.weight(1f)) {
+                PlayerTabChip(
+                    icon = Icons.AutoMirrored.Outlined.QueueMusic,
+                    label = "Queue",
+                    selected = activeTab == PlayerPanelTab.QUEUE,
+                    modifier = Modifier.weight(1f)
+                ) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activeTab = if (activeTab == PlayerPanelTab.QUEUE) PlayerPanelTab.NONE else PlayerPanelTab.QUEUE
                 }
@@ -569,21 +596,44 @@ private fun PlayerTabChip(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    badgeDot: Boolean = false,
     onClick: () -> Unit
 ) {
     val extra = LocalSonoraColors.current
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Color(0xFF282834) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(vertical = 9.dp),
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        Icon(icon, label, tint = if (selected) extra.accent else Color.White.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = if (selected) Color.White else Color.White.copy(alpha = 0.6f))
+        Box {
+            Icon(
+                icon,
+                label,
+                tint = if (selected) extra.accent else Color(0xFFB4B4C2),
+                modifier = Modifier.size(17.dp)
+            )
+            if (badgeDot) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .align(Alignment.TopEnd)
+                        .clip(CircleShape)
+                        .background(extra.accent)
+                )
+            }
+        }
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = if (selected) Color.White else Color(0xFFB4B4C2)
+        )
     }
 }
 
@@ -702,7 +752,10 @@ private fun QueuePanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (isCurrent) extra.accent.copy(alpha = 0.16f) else Color.Transparent)
+                        .background(
+                            if (isCurrent) extra.accent.copy(alpha = 0.2f).compositeOver(Color(0xFF0A0A0D))
+                            else Color.Transparent
+                        )
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelect(index)
@@ -810,7 +863,10 @@ private fun AudioControlsPanel(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) extra.accent.copy(alpha = 0.2f) else Color(0xFF16161C))
+                                    .background(
+                                        if (selected) extra.accent.copy(alpha = 0.22f).compositeOver(Color(0xFF16161C))
+                                        else Color(0xFF16161C)
+                                    )
                                     .border(0.6.dp, if (selected) extra.accent else Color(0xFF25252D), RoundedCornerShape(10.dp))
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

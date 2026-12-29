@@ -59,6 +59,8 @@ class MusicPlayerController(
     private var pauseAfterTrack: Boolean = false
     private var lastRecordedSongId: String? = null
     private var pendingAction: (() -> Unit)? = null
+    private var autoRetryCount: Int = 0
+    private var lastErrorSongId: String? = null
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -69,6 +71,9 @@ class MusicPlayerController(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
             if (isPlaying) {
+                autoRetryCount = 0
+                lastErrorSongId = null
+                _state.update { it.copy(errorMessage = null) }
                 startPositionPolling()
                 _state.value.currentSong?.let { song ->
                     if (lastRecordedSongId != song.id) {
@@ -99,6 +104,8 @@ class MusicPlayerController(
                 mediaController?.pause()
                 cancelSleepTimer()
             }
+            autoRetryCount = 0
+            lastErrorSongId = null
             syncFromController()
             _state.value.currentSong?.let { song ->
                 _state.update { it.copy(errorMessage = null, positionMs = 0L) }
@@ -118,12 +125,34 @@ class MusicPlayerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _state.update {
-                it.copy(
-                    isBuffering = false,
-                    isPlaying = false,
-                    errorMessage = "Couldn't play track. Trying next source or tap retry."
-                )
+            val songId = _state.value.currentSong?.id
+            if (songId != null && songId != lastErrorSongId) {
+                lastErrorSongId = songId
+                autoRetryCount = 0
+            }
+            if (songId != null && autoRetryCount < MAX_AUTO_RETRIES) {
+                autoRetryCount++
+                _state.update {
+                    it.copy(
+                        isBuffering = true,
+                        isPlaying = false,
+                        errorMessage = "Switching audio source ($autoRetryCount/$MAX_AUTO_RETRIES)..."
+                    )
+                }
+                scope.launch {
+                    delay(350L)
+                    if (_state.value.currentSong?.id == songId) {
+                        invalidateAndRetryCurrent(songId)
+                    }
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        isPlaying = false,
+                        errorMessage = "Couldn't play this track. Tap Retry or skip to next."
+                    )
+                }
             }
         }
     }
@@ -319,10 +348,22 @@ class MusicPlayerController(
     }
 
     fun retryCurrent() {
-        val controller = mediaController ?: return
+        val songId = _state.value.currentSong?.id
+        autoRetryCount = 0
+        lastErrorSongId = songId
         _state.update { it.copy(errorMessage = null, isBuffering = true) }
-        controller.prepare()
-        controller.play()
+        invalidateAndRetryCurrent(songId)
+    }
+
+    private fun invalidateAndRetryCurrent(songId: String?) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            if (!songId.isNullOrBlank()) putString(SonoraPlaybackService.ARG_VIDEO_ID, songId)
+        }
+        controller.sendCustomCommand(
+            SessionCommand(SonoraPlaybackService.CMD_INVALIDATE_AND_RETRY, Bundle.EMPTY),
+            args
+        )
     }
 
     fun seekTo(positionMs: Long) {
@@ -526,5 +567,9 @@ class MusicPlayerController(
         radioJob?.cancel()
         mediaController?.release()
         mediaController = null
+    }
+
+    companion object {
+        private const val MAX_AUTO_RETRIES = 2
     }
 }

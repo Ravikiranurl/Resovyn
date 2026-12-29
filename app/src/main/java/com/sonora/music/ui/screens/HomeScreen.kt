@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -245,10 +246,12 @@ fun HomeScreen(
                 // Quick 2×3 Music grid (All view only)
                 if (filter == HomeFilter.ALL && quickSongs.isNotEmpty()) {
                     item(key = "quick_grid") {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeader(title = "Quick Picks", subtitle = "Tap any track to play instantly")
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                             quickSongs.chunked(2).forEach { pair ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -269,6 +272,7 @@ fun HomeScreen(
                                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -277,7 +281,10 @@ fun HomeScreen(
                 if (filter != HomeFilter.SONGS && allAlbums.isNotEmpty()) {
                     item(key = "albums_section") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionHeader(title = "Albums")
+                            SectionHeader(
+                                title = "Featured Albums",
+                                subtitle = if (filter == HomeFilter.ALBUMS) "${allAlbums.size} releases" else "Swipe to browse"
+                            )
                             if (filter == HomeFilter.ALBUMS) {
                                 // Clean 2-column album grid when Albums filter is active
                                 Column(
@@ -327,7 +334,10 @@ fun HomeScreen(
                 // Songs List
                 if (filter != HomeFilter.ALBUMS && trackList.isNotEmpty()) {
                     item(key = "songs_header") {
-                        SectionHeader(title = if (filter == HomeFilter.SONGS) "All Songs" else "Songs")
+                        SectionHeader(
+                            title = if (filter == HomeFilter.SONGS) "All Songs" else "Songs for You",
+                            subtitle = "${trackList.size} tracks ready to stream"
+                        )
                     }
                     itemsIndexed(trackList, key = { idx, s -> "trk_${s.id}_$idx" }) { idx, song ->
                         val isCurrent = song.id == currentSongId
@@ -405,8 +415,8 @@ fun HomeScreen(
                             }
                             if (idx < trackList.lastIndex) {
                                 HorizontalDivider(
-                                    color = extra.hairline.copy(alpha = 0.55f),
-                                    thickness = 0.5.dp,
+                                    color = extra.hairline,
+                                    thickness = 0.6.dp,
                                     modifier = Modifier.padding(start = 78.dp, end = 16.dp)
                                 )
                             }
@@ -431,10 +441,13 @@ private fun FastQuickTile(
         modifier = modifier
             .height(52.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isCurrent) extra.accent.copy(alpha = 0.16f) else extra.surfaceElevated)
+            .background(
+                if (isCurrent) extra.accent.copy(alpha = 0.18f).compositeOver(extra.surfaceElevated)
+                else extra.surfaceElevated
+            )
             .border(
                 width = 0.6.dp,
-                color = if (isCurrent) extra.accent.copy(alpha = 0.45f) else extra.hairline,
+                color = if (isCurrent) extra.accent else extra.hairline,
                 shape = RoundedCornerShape(8.dp)
             )
             .clickable(onClick = onClick),
