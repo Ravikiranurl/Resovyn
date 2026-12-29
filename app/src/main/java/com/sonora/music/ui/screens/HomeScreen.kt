@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -431,10 +432,13 @@ private fun FastQuickTile(
         modifier = modifier
             .height(52.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isCurrent) extra.accent.copy(alpha = 0.16f) else extra.surfaceElevated)
+            .background(
+                if (isCurrent) extra.accent.copy(alpha = 0.18f).compositeOver(extra.surfaceElevated)
+                else extra.surfaceElevated
+            )
             .border(
                 width = 0.6.dp,
-                color = if (isCurrent) extra.accent.copy(alpha = 0.45f) else extra.hairline,
+                color = if (isCurrent) extra.accent else extra.hairline,
                 shape = RoundedCornerShape(8.dp)
             )
             .clickable(onClick = onClick),

@@ -89,6 +89,7 @@ private enum class MainTab(
 @Composable
 fun SonoraMainScreen(viewModel: SonoraViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val eqState by viewModel.eqState.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
@@ -311,7 +312,7 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
                             )
 
                             MainTab.SETTINGS -> SettingsScreen(
-                                settings = settings,
+                                settings = settings.copy(eqSettings = eqState),
                                 downloadBytes = downloadTotalBytes,
                                 bottomPadding = contentBottomPadding,
                                 onThemeModeChange = viewModel::setThemeMode,
@@ -341,7 +342,7 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
             FullPlayerOverlay(
                 playerState = playerState,
                 lyricsState = lyricsState,
-                eqSettings = settings.eqSettings,
+                eqSettings = eqState,
                 isLiked = currentSong?.id in likedIds,
                 skipSilence = settings.skipSilence,
                 onDismiss = { playerExpanded = false },
@@ -452,7 +453,7 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
 
     if (showEqSheet) {
         EqualizerBottomSheet(
-            eqSettings = settings.eqSettings,
+            eqSettings = eqState,
             onDismiss = { showEqSheet = false },
             onToggleEnabled = viewModel::toggleEqEnabled,
             onSelectPreset = viewModel::selectEqPreset,

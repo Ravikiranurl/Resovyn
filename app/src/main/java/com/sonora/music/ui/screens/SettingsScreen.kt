@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,8 +50,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -243,10 +247,13 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) extra.accent.copy(alpha = 0.14f) else Color.Transparent)
+                                .background(
+                                    if (selected) extra.accent.copy(alpha = 0.16f).compositeOver(extra.surfaceElevated)
+                                    else MaterialTheme.colorScheme.surfaceContainerLow
+                                )
                                 .border(
                                     1.dp,
-                                    if (selected) extra.accent.copy(alpha = 0.5f) else extra.hairline,
+                                    if (selected) extra.accent else extra.hairline,
                                     RoundedCornerShape(10.dp)
                                 )
                                 .clickable { onAudioQualityChange(q) }
@@ -266,16 +273,45 @@ fun SettingsScreen(
                     }
                 }
                 HorizontalDivider(color = extra.hairline)
-                SettingsActionRow(
-                    icon = Icons.Rounded.Equalizer,
-                    title = "Equalizer & Bass Boost",
-                    subtitle = if (settings.eqSettings.enabled) {
-                        "Active • ${settings.eqSettings.preset.label} preset"
-                    } else {
-                        "5-band EQ, presets & bass boost"
-                    },
-                    onClick = onOpenEqualizer
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenEqualizer)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Equalizer, null, tint = extra.accent, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Equalizer & Bass Boost", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (settings.eqSettings.enabled) {
+                                "${settings.eqSettings.preset.label} preset • Bass ${settings.eqSettings.bassBoostPercent}%"
+                            } else {
+                                "5-band tone control, presets & bass boost"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extra.textMuted
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (settings.eqSettings.enabled) extra.accent.copy(alpha = 0.18f).compositeOver(extra.surfaceElevated)
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (settings.eqSettings.enabled) "ON" else "OFF",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (settings.eqSettings.enabled) extra.accent else extra.textMuted
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.ChevronRight, null, tint = extra.textMuted, modifier = Modifier.size(20.dp))
+                }
                 HorizontalDivider(color = extra.hairline)
                 SettingsToggleRow(
                     icon = Icons.Outlined.GraphicEq,
@@ -302,7 +338,7 @@ fun SettingsScreen(
                     icon = Icons.Outlined.Storage,
                     title = "Offline downloads",
                     subtitle = "${formatBytes(downloadBytes)} used on device",
-                    onClick = {}
+                    onClick = null
                 )
                 HorizontalDivider(color = extra.hairline)
                 SettingsActionRow(
@@ -401,13 +437,13 @@ private fun SettingsActionRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    onClick: () -> Unit
+    onClick: (() -> Unit)?
 ) {
     val extra = LocalSonoraColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

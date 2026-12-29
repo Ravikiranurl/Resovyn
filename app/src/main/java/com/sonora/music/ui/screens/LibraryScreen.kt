@@ -155,7 +155,7 @@ fun LibraryScreen(
                     val selected = activeTab == tab
                     Surface(
                         shape = CircleShape,
-                        color = if (selected) extra.accent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        color = if (selected) extra.accent else extra.surfaceElevated,
                         modifier = Modifier
                             .border(1.dp, if (selected) extra.accent else extra.hairline, CircleShape)
                             .clip(CircleShape)
@@ -185,7 +185,7 @@ fun LibraryScreen(
                             title = "Liked Songs",
                             subtitle = "$likedCount tracks",
                             icon = Icons.Rounded.Favorite,
-                            gradientColors = listOf(extra.accent.copy(alpha = 0.5f), extra.surfaceElevated),
+                            gradientColors = listOf(Color(0xFF4C2A85), Color(0xFF1A1426)),
                             onClick = onOpenLiked,
                             modifier = Modifier.weight(1f)
                         )
@@ -193,7 +193,7 @@ fun LibraryScreen(
                             title = "Downloads",
                             subtitle = "$downloadCount offline",
                             icon = Icons.Rounded.DownloadDone,
-                            gradientColors = listOf(Color(0xFF1E3A5F).copy(alpha = 0.65f), extra.surfaceElevated),
+                            gradientColors = listOf(Color(0xFF1E3A5F), Color(0xFF101B29)),
                             onClick = onOpenDownloads,
                             modifier = Modifier.weight(1f)
                         )

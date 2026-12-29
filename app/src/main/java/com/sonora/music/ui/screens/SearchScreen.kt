@@ -97,7 +97,7 @@ fun SearchScreen(
                 .padding(horizontal = 16.dp)
                 .height(50.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f))
+                .background(extra.surfaceElevated)
                 .border(1.dp, extra.hairline, CircleShape)
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -149,7 +149,7 @@ fun SearchScreen(
                 val selected = searchState.activeFilter == filter
                 Surface(
                     shape = CircleShape,
-                    color = if (selected) extra.accent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    color = if (selected) extra.accent else extra.surfaceElevated,
                     modifier = Modifier
                         .border(1.dp, if (selected) extra.accent else extra.hairline, CircleShape)
                         .clip(CircleShape)

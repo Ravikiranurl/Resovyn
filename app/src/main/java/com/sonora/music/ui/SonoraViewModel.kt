@@ -107,18 +107,27 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     private val _localSongs = MutableStateFlow<List<Song>>(emptyList())
     val localSongs: StateFlow<List<Song>> = _localSongs.asStateFlow()
 
+    private val _eqState = MutableStateFlow(com.sonora.music.playback.EqSettings())
+    val eqState: StateFlow<com.sonora.music.playback.EqSettings> = _eqState.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
     private var detailObserveJob: Job? = null
+    private var eqSaveJob: Job? = null
+    private var eqStateInitialized = false
     private var lastAccentUrl: String? = null
 
     init {
         viewModelScope.launch {
             repo.settings.collect { s ->
                 repo.applyAuthCookie(s.ytCookie)
+                if (!eqStateInitialized) {
+                    eqStateInitialized = true
+                    _eqState.value = s.eqSettings
+                }
             }
         }
         loadHome(null)
@@ -429,38 +438,52 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repo.setAutoplayRadio(enabled) }
     }
 
-    private fun updateEq(eq: com.sonora.music.playback.EqSettings) {
+    private fun updateEq(eq: com.sonora.music.playback.EqSettings, immediateSave: Boolean = true) {
+        eqStateInitialized = true
+        _eqState.value = eq
         player.applyEqSettings(eq)
-        viewModelScope.launch { repo.setEqSettings(eq) }
+        eqSaveJob?.cancel()
+        if (immediateSave) {
+            viewModelScope.launch { repo.setEqSettings(eq) }
+        } else {
+            eqSaveJob = viewModelScope.launch {
+                delay(180L)
+                repo.setEqSettings(eq)
+            }
+        }
     }
 
     fun toggleEqEnabled(enabled: Boolean) {
-        updateEq(settings.value.eqSettings.copy(enabled = enabled))
+        updateEq(_eqState.value.copy(enabled = enabled), immediateSave = true)
     }
 
     fun selectEqPreset(preset: com.sonora.music.playback.EqPreset) {
         updateEq(
-            settings.value.eqSettings.copy(
+            _eqState.value.copy(
                 enabled = true,
                 preset = preset,
                 bandsDb = preset.bandsDb,
                 bassBoostPercent = preset.bassPercent
-            )
+            ),
+            immediateSave = true
         )
     }
 
     fun updateEqBand(index: Int, valueDb: Float) {
-        val current = settings.value.eqSettings
+        val current = _eqState.value
         val mutable = current.bandsDb.toMutableList()
         if (index in mutable.indices) {
             mutable[index] = valueDb.coerceIn(-12f, 12f)
         }
-        updateEq(current.copy(enabled = true, preset = com.sonora.music.playback.EqPreset.CUSTOM, bandsDb = mutable))
+        updateEq(
+            current.copy(enabled = true, preset = com.sonora.music.playback.EqPreset.CUSTOM, bandsDb = mutable),
+            immediateSave = false
+        )
     }
 
     fun updateEqBassBoost(percent: Int) {
-        val current = settings.value.eqSettings
-        updateEq(current.copy(enabled = true, bassBoostPercent = percent.coerceIn(0, 100)))
+        val current = _eqState.value
+        updateEq(current.copy(enabled = true, bassBoostPercent = percent.coerceIn(0, 100)), immediateSave = false)
     }
 
     fun resetEq() {
@@ -470,7 +493,8 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 preset = com.sonora.music.playback.EqPreset.FLAT,
                 bandsDb = com.sonora.music.playback.EqPreset.FLAT.bandsDb,
                 bassBoostPercent = 0
-            )
+            ),
+            immediateSave = true
         )
     }
 
