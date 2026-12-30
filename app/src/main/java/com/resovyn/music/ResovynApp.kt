@@ -89,7 +89,7 @@ class ResovynApp : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(120L * 1024L * 1024L)
                     .build()
             }
-            .crossfade(100)
+            .crossfade(false)
             .build()
     }
 }

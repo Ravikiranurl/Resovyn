@@ -462,10 +462,7 @@ fun HomeScreen(
                                             onPlayQueue(quickPickSongs, 0, "Quick picks")
                                         }
                                     )
-                                    val quickRowState = rememberLazyListState()
                                     LazyRow(
-                                        state = quickRowState,
-                                        flingBehavior = rememberSnapFlingBehavior(lazyListState = quickRowState),
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
@@ -554,22 +551,12 @@ private fun HomeCategoryChip(
 ) {
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(
-        targetValue = if (selected) cs.onBackground else extra.surfaceElevated,
-        animationSpec = ResovynMotion.gentleSpring(),
-        label = "chipBg"
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) cs.background else cs.onBackground,
-        animationSpec = ResovynMotion.gentleSpring(),
-        label = "chipFg"
-    )
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(bg)
+            .background(if (selected) cs.onBackground else extra.surfaceElevated)
             .border(0.7.dp, if (selected) Color.Transparent else extra.hairline.copy(alpha = 0.65f), CircleShape)
-            .waterDropBounce(pressedScale = 0.90f, rippleColor = extra.accent, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Text(
@@ -577,7 +564,7 @@ private fun HomeCategoryChip(
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             ),
-            color = fg,
+            color = if (selected) cs.background else cs.onBackground,
             maxLines = 1
         )
     }

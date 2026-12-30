@@ -213,22 +213,13 @@ fun SearchScreen(
         ) {
             items(SearchFilter.entries) { filter ->
                 val selected = searchState.activeFilter == filter
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) cs.onBackground else extra.surfaceElevated,
-                    animationSpec = ResovynMotion.gentleSpring(),
-                    label = "searchFilterBg"
-                )
-                val pillFg by animateColorAsState(
-                    targetValue = if (selected) cs.background else cs.onBackground,
-                    animationSpec = ResovynMotion.gentleSpring(),
-                    label = "searchFilterFg"
-                )
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(pillBg)
+                        .background(if (selected) cs.onBackground else extra.surfaceElevated)
                         .border(0.7.dp, if (selected) Color.Transparent else extra.hairline.copy(alpha = 0.6f), CircleShape)
-                        .waterDropBounce(pressedScale = 0.90f, rippleColor = extra.accent) {
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onFilterSelect(filter)
                         }
                         .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -238,7 +229,7 @@ fun SearchScreen(
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = pillFg
+                        color = if (selected) cs.background else cs.onBackground
                     )
                 }
             }

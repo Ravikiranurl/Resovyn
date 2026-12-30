@@ -154,24 +154,6 @@ fun FullPlayerOverlay(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableStateOf(PlayerPanelTab.NONE) }
-    val scope = rememberCoroutineScope()
-    val dismissY = remember { Animatable(0f) }
-    val artDragX = remember { Animatable(0f) }
-    var swipeDirection by remember { mutableIntStateOf(1) }
-
-    // Apple Music style pause/play artwork scale + subtle living breathing aura when playing
-    val artPlayScale by animateFloatAsState(
-        targetValue = if (playerState.isPlaying) 1f else 0.87f,
-        animationSpec = ResovynMotion.superBounce(),
-        label = "artPlayScale"
-    )
-    val breatheTransition = rememberInfiniteTransition(label = "artBreathe")
-    val auraPulse by breatheTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.07f,
-        animationSpec = infiniteRepeatable(tween(2400), RepeatMode.Reverse),
-        label = "auraPulse"
-    )
 
     var isSeeking by remember { mutableStateOf(false) }
     var seekFraction by remember { mutableFloatStateOf(0f) }
@@ -191,16 +173,6 @@ fun FullPlayerOverlay(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer {
-                val dy = dismissY.value
-                translationY = dy * 0.65f
-                val dismissScale = 1f - (dy / 1600f).coerceIn(0f, 0.08f)
-                scaleX = dismissScale
-                scaleY = dismissScale
-                val corner = (dy / 12f).coerceIn(0f, 36f).dp.toPx()
-                shape = RoundedCornerShape(corner)
-                clip = dy > 2f
-            }
             .background(
                 Brush.verticalGradient(
                     0.0f to topWash,
@@ -210,25 +182,18 @@ fun FullPlayerOverlay(
             )
             .pointerInput(activeTab) {
                 if (activeTab == PlayerPanelTab.NONE) {
-                    val vTracker = VelocityTracker()
+                    var dragDown = 0f
                     detectVerticalDragGestures(
-                        onDragStart = { vTracker.resetTracking() },
-                        onVerticalDrag = { change, delta ->
-                            vTracker.addPosition(change.uptimeMillis, change.position)
-                            val next = (dismissY.value + delta).coerceAtLeast(0f)
-                            scope.launch { dismissY.snapTo(next) }
-                        },
+                        onDragStart = { dragDown = 0f },
+                        onVerticalDrag = { _, delta -> if (delta > 0f) dragDown += delta },
                         onDragEnd = {
-                            val vy = vTracker.calculateVelocity().y
-                            if (dismissY.value > 110f || vy > 700f) {
+                            if (dragDown > 110f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onDismiss()
                             }
-                            scope.launch { dismissY.animateTo(0f, ResovynMotion.superBounce()) }
+                            dragDown = 0f
                         },
-                        onDragCancel = {
-                            scope.launch { dismissY.animateTo(0f, ResovynMotion.superBounce()) }
-                        }
+                        onDragCancel = { dragDown = 0f }
                     )
                 }
             }
@@ -345,89 +310,38 @@ fun FullPlayerOverlay(
                             .weight(if (isTabletWide && activeTab != PlayerPanelTab.NONE) 0.44f else 1f)
                             .fillMaxHeight()
                             .pointerInput(song.id) {
-                                val vTracker = VelocityTracker()
+                                var dragAccum = 0f
                                 detectHorizontalDragGestures(
-                                    onDragStart = { vTracker.resetTracking() },
-                                    onHorizontalDrag = { change, delta ->
-                                        change.consume()
-                                        vTracker.addPosition(change.uptimeMillis, change.position)
-                                        scope.launch { artDragX.snapTo(artDragX.value + delta) }
-                                    },
+                                    onDragStart = { dragAccum = 0f },
+                                    onHorizontalDrag = { _, delta -> dragAccum += delta },
                                     onDragEnd = {
-                                        val vx = vTracker.calculateVelocity().x
-                                        val dx = artDragX.value
                                         when {
-                                            dx < -80f || vx < -550f -> {
-                                                swipeDirection = 1
+                                            dragAccum < -75f -> {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSkipNext()
                                             }
-                                            dx > 80f || vx > 550f -> {
-                                                swipeDirection = -1
+                                            dragAccum > 75f -> {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSkipPrevious()
                                             }
                                         }
-                                        scope.launch { artDragX.animateTo(0f, ResovynMotion.superBounce()) }
+                                        dragAccum = 0f
                                     },
-                                    onDragCancel = {
-                                        scope.launch { artDragX.animateTo(0f, ResovynMotion.superBounce()) }
-                                    }
+                                    onDragCancel = { dragAccum = 0f }
                                 )
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        // Subtle living liquid aura ring pulsing gently behind playing artwork
-                        if (playerState.isPlaying) {
-                            Box(
-                                modifier = Modifier
-                                    .widthIn(max = if (isTabletWide) 400.dp else 360.dp)
-                                    .fillMaxWidth(0.90f)
-                                    .aspectRatio(1f)
-                                    .graphicsLayer {
-                                        val s = auraPulse * artPlayScale
-                                        scaleX = s
-                                        scaleY = s
-                                        alpha = 0.22f * (1.12f - auraPulse).coerceIn(0f, 1f) * 6f
-                                    }
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .background(extra.accent)
-                            )
-                        }
-
-                        AnimatedContent(
-                            targetState = song,
-                            transitionSpec = {
-                                (slideInHorizontally(ResovynMotion.offsetSpring()) { it / 2 * swipeDirection } +
-                                    scaleIn(ResovynMotion.liquidSpring(), initialScale = 0.86f) +
-                                    fadeIn(tween(180))) togetherWith
-                                    (slideOutHorizontally(ResovynMotion.offsetSpring()) { -it / 2 * swipeDirection } +
-                                        scaleOut(ResovynMotion.gentleSpring(), targetScale = 0.86f) +
-                                        fadeOut(tween(130)))
-                            },
-                            label = "swipeCover"
-                        ) { target ->
-                            ArtworkImage(
-                                url = target.highResThumbnailUrl,
-                                contentDescription = target.title,
-                                modifier = Modifier
-                                    .widthIn(max = if (isTabletWide) 420.dp else 380.dp)
-                                    .fillMaxWidth(0.96f)
-                                    .aspectRatio(1f)
-                                    .graphicsLayer {
-                                        val dx = artDragX.value
-                                        translationX = dx * 0.65f
-                                        translationY = abs(dx) * 0.08f
-                                        rotationZ = (dx * 0.025f).coerceIn(-9f, 9f)
-                                        val dragScale = 1f - (abs(dx) / 1400f).coerceIn(0f, 0.08f)
-                                        scaleX = artPlayScale * dragScale
-                                        scaleY = artPlayScale * dragScale
-                                        alpha = 1f - (abs(dx) / 620f).coerceIn(0f, 0.35f)
-                                    },
-                                shape = RoundedCornerShape(20.dp),
-                                iconSize = 72.dp
-                            )
-                        }
+                        ArtworkImage(
+                            url = song.highResThumbnailUrl,
+                            contentDescription = song.title,
+                            modifier = Modifier
+                                .widthIn(max = if (isTabletWide) 420.dp else 380.dp)
+                                .fillMaxWidth(0.96f)
+                                .aspectRatio(1f),
+                            shape = RoundedCornerShape(20.dp),
+                            iconSize = 72.dp
+                        )
                     }
                 }
 
@@ -438,54 +352,45 @@ fun FullPlayerOverlay(
                             .fillMaxHeight(),
                         contentAlignment = Alignment.Center
                     ) {
-                        AnimatedContent(
-                            targetState = activeTab,
-                            transitionSpec = {
-                                (scaleIn(ResovynMotion.liquidSpring(), initialScale = 0.94f) + fadeIn(tween(180))) togetherWith
-                                    (scaleOut(ResovynMotion.gentleSpring(), targetScale = 0.96f) + fadeOut(tween(120)))
-                            },
-                            label = "playerTab"
-                        ) { tab ->
-                            when (tab) {
-                                PlayerPanelTab.NONE -> Unit
-                                PlayerPanelTab.LYRICS -> LyricsPanel(lyricsState, playerState.positionMs, onSeek)
-                                PlayerPanelTab.EQ -> {
-                                    LazyColumn(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(vertical = 4.dp)
-                                    ) {
-                                        item {
-                                            EqualizerControlsContent(
-                                                eqSettings = eqSettings,
-                                                onToggleEnabled = onToggleEqEnabled,
-                                                onSelectPreset = onSelectEqPreset,
-                                                onBandChange = onEqBandChange,
-                                                onBassBoostChange = onEqBassBoostChange,
-                                                onReset = onResetEq,
-                                                darkSurfaceOnly = false
-                                            )
-                                        }
+                        when (activeTab) {
+                            PlayerPanelTab.NONE -> Unit
+                            PlayerPanelTab.LYRICS -> LyricsPanel(lyricsState, playerState.positionMs, onSeek)
+                            PlayerPanelTab.EQ -> {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(vertical = 4.dp)
+                                ) {
+                                    item {
+                                        EqualizerControlsContent(
+                                            eqSettings = eqSettings,
+                                            onToggleEnabled = onToggleEqEnabled,
+                                            onSelectPreset = onSelectEqPreset,
+                                            onBandChange = onEqBandChange,
+                                            onBassBoostChange = onEqBassBoostChange,
+                                            onReset = onResetEq,
+                                            darkSurfaceOnly = false
+                                        )
                                     }
                                 }
-                                PlayerPanelTab.AUDIO -> AudioControlsPanel(
-                                    playerState.playbackSpeed,
-                                    playerState.sleepTimerOption,
-                                    playerState.sleepTimerRemainingSec,
-                                    skipSilence,
-                                    onSetSpeed,
-                                    onSetSleepTimer,
-                                    onToggleSkipSilence
-                                )
-                                PlayerPanelTab.QUEUE -> QueuePanel(
-                                    playerState.queue,
-                                    playerState.currentIndex,
-                                    playerState.isPlaying,
-                                    onSelectQueueIndex,
-                                    onMoveQueueItem,
-                                    onRemoveQueueItem,
-                                    onClearQueue
-                                )
                             }
+                            PlayerPanelTab.AUDIO -> AudioControlsPanel(
+                                playerState.playbackSpeed,
+                                playerState.sleepTimerOption,
+                                playerState.sleepTimerRemainingSec,
+                                skipSilence,
+                                onSetSpeed,
+                                onSetSleepTimer,
+                                onToggleSkipSilence
+                            )
+                            PlayerPanelTab.QUEUE -> QueuePanel(
+                                playerState.queue,
+                                playerState.currentIndex,
+                                playerState.isPlaying,
+                                onSelectQueueIndex,
+                                onMoveQueueItem,
+                                onRemoveQueueItem,
+                                onClearQueue
+                            )
                         }
                     }
                 }
@@ -540,35 +445,28 @@ fun FullPlayerOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AnimatedContent(
-                    targetState = song,
-                    transitionSpec = {
-                        (slideInHorizontally(tween(180)) { it / 5 * swipeDirection } + fadeIn(tween(160))) togetherWith
-                            (slideOutHorizontally(tween(140)) { -it / 5 * swipeDirection } + fadeOut(tween(120)))
-                    },
-                    label = "playerTitle",
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.weight(1f)
-                ) { target ->
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = target.title,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 22.sp,
-                                letterSpacing = (-0.4).sp
-                            ),
-                            color = cs.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = target.displayArtist,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = extra.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                ) {
+                    Text(
+                        text = song.title,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp,
+                            letterSpacing = (-0.4).sp
+                        ),
+                        color = cs.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = song.displayArtist,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = extra.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -668,9 +566,8 @@ fun FullPlayerOverlay(
                         .size(56.dp)
                         .clip(CircleShape)
                         .waterDropBounce(pressedScale = 0.84f, rippleColor = cs.onBackground) {
-                            swipeDirection = -1
-                            onSkipPrevious()
-                        },
+                        onSkipPrevious()
+                    },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Rounded.SkipPrevious, "Previous", tint = cs.onBackground, modifier = Modifier.size(42.dp))
@@ -678,15 +575,10 @@ fun FullPlayerOverlay(
                 Box(
                     modifier = Modifier
                         .size(72.dp)
-                        .waterDropBurst(
-                            triggerKey = playerState.isPlaying,
-                            ringColor = extra.accent,
-                            popScale = 1.12f,
-                            maxScale = 1.55f
-                        )
                         .clip(CircleShape)
                         .background(cs.onBackground)
-                        .waterDropBounce(pressedScale = 0.86f, rippleColor = extra.accent) {
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTogglePlayPause()
                         },
                     contentAlignment = Alignment.Center
@@ -694,21 +586,12 @@ fun FullPlayerOverlay(
                     if (playerState.isBuffering && !playerState.isPlaying) {
                         CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.6.dp, color = cs.background)
                     } else {
-                        AnimatedContent(
-                            targetState = playerState.isPlaying,
-                            transitionSpec = {
-                                (scaleIn(ResovynMotion.bounceSpring(), initialScale = 0.55f) + fadeIn(tween(110))) togetherWith
-                                    (scaleOut(tween(80), targetScale = 0.55f) + fadeOut(tween(80)))
-                            },
-                            label = "mainPlayIconMorph"
-                        ) { playing ->
-                            Icon(
-                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (playing) "Pause" else "Play",
-                                tint = cs.background,
-                                modifier = Modifier.size(38.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playerState.isPlaying) "Pause" else "Play",
+                            tint = cs.background,
+                            modifier = Modifier.size(38.dp)
+                        )
                     }
                 }
                 Box(
@@ -716,7 +599,6 @@ fun FullPlayerOverlay(
                         .size(56.dp)
                         .clip(CircleShape)
                         .waterDropBounce(pressedScale = 0.84f, rippleColor = cs.onBackground) {
-                            swipeDirection = 1
                             onSkipNext()
                         },
                     contentAlignment = Alignment.Center
