@@ -14,11 +14,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,8 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -65,6 +68,7 @@ import com.sonora.music.domain.DetailType
 import com.sonora.music.domain.Song
 import com.sonora.music.ui.components.CreatePlaylistDialog
 import com.sonora.music.ui.components.EqualizerBottomSheet
+import com.sonora.music.ui.components.FeedbackBottomSheet
 import com.sonora.music.ui.components.FloatingMiniPlayer
 import com.sonora.music.ui.components.FullPlayerOverlay
 import com.sonora.music.ui.components.PlaylistPickerSheet
@@ -108,13 +112,13 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
     val localSongs by viewModel.localSongs.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
-    val extra = LocalSonoraColors.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var showingDetail by remember { mutableStateOf(false) }
     var showingLogin by remember { mutableStateOf(false) }
     var showEqSheet by remember { mutableStateOf(false) }
+    var showFeedbackSheet by remember { mutableStateOf(false) }
     var lastDetailRequest by remember { mutableStateOf<Pair<String, DetailType>?>(null) }
     var playerExpanded by remember { mutableStateOf(false) }
 
@@ -148,196 +152,231 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
         viewModel.openRemoteDetail(id, type)
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Scaffold(
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = {
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = if (playerState.currentSong != null) 140.dp else 72.dp)
+        val isTablet = maxWidth >= 600.dp
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Adaptive Navigation Rail on Android Tablets, Foldables & Landscape
+            if (isTablet) {
+                CrispNavRail(
+                    activeTab = activeTab,
+                    onSelectTab = { tab ->
+                        activeTab = tab
+                        showingDetail = false
+                    }
                 )
-            },
-            bottomBar = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.background)
-                ) {
-                    FloatingMiniPlayer(
-                        playerState = playerState,
-                        onExpand = { playerExpanded = true },
-                        onTogglePlayPause = { viewModel.player.togglePlayPause() },
-                        onSkipNext = { viewModel.player.skipNext() },
-                        onSkipPrevious = { viewModel.player.skipPrevious() }
-                    )
-                    CrispBottomBar(
-                        activeTab = activeTab,
-                        onSelectTab = { tab ->
-                            activeTab = tab
-                            showingDetail = false
-                        }
-                    )
-                }
             }
-        ) { innerPadding ->
-            val contentBottomPadding = PaddingValues(
-                bottom = innerPadding.calculateBottomPadding()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-            ) {
-                AnimatedContent(
-                    targetState = if (showingDetail) null else activeTab,
-                    transitionSpec = {
-                        fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(110))
-                    },
-                    label = "tabFade"
-                ) { tab ->
-                    if (tab == null) {
-                        DetailScreen(
-                            detailState = detailState,
-                            currentSongId = playerState.currentSong?.id,
-                            isPlaying = playerState.isPlaying,
-                            downloadedIds = downloadedIds,
-                            bottomPadding = contentBottomPadding,
-                            onBack = { showingDetail = false },
-                            onRetry = {
-                                lastDetailRequest?.let { (id, type) -> viewModel.openRemoteDetail(id, type) }
-                            },
-                            onPlayAll = { songs, startIdx, label, shuffle ->
-                                viewModel.player.playQueue(songs, startIdx, label, shuffle)
-                            },
-                            onSongMore = { song ->
-                                optionSong = song
-                                val curDetail = detailState.data
-                                optionRemoveFromPlaylistId = if (curDetail?.isUserCreated == true) curDetail.id else null
-                            },
-                            onOpenAlbum = { albumId -> openRemoteDetail(albumId, DetailType.ALBUM) },
-                            onEditPlaylist = { id, name, desc -> editingPlaylist = Triple(id, name, desc) },
-                            onDeletePlaylist = { id ->
-                                viewModel.deletePlaylist(id)
-                                showingDetail = false
+
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.padding(
+                            bottom = if (playerState.currentSong != null) {
+                                if (isTablet) 76.dp else 136.dp
+                            } else {
+                                if (isTablet) 16.dp else 68.dp
                             }
                         )
-                    } else {
-                        when (tab) {
-                            MainTab.HOME -> HomeScreen(
-                                homeState = homeState,
-                                recentlyPlayed = recentlyPlayed,
-                                currentSongId = playerState.currentSong?.id,
-                                isPlaying = playerState.isPlaying,
-                                accountAvatarUrl = settings.ytAccountAvatarUrl,
-                                isSignedIn = settings.isSignedIn,
-                                bottomPadding = contentBottomPadding,
-                                onShelfItemClick = { item ->
-                                    viewModel.handleShelfItemClick(item, openRemoteDetail)
-                                },
-                                onPlaySong = { song -> viewModel.player.playSong(song, "Music") },
-                                onSongMore = { song ->
-                                    optionSong = song
-                                    optionRemoveFromPlaylistId = null
-                                },
-                                onQuickSearchClick = { activeTab = MainTab.SEARCH },
-                                onAccountClick = {
-                                    if (settings.isSignedIn) activeTab = MainTab.SETTINGS
-                                    else showingLogin = true
-                                },
-                                onRetry = { viewModel.loadHome(null) }
-                            )
-
-                            MainTab.SEARCH -> SearchScreen(
-                                searchState = searchState,
-                                recentSearches = settings.recentSearches,
-                                currentSongId = playerState.currentSong?.id,
-                                isPlaying = playerState.isPlaying,
-                                downloadedIds = downloadedIds,
-                                bottomPadding = contentBottomPadding,
-                                onQueryChange = viewModel::onSearchQueryChange,
-                                onSearch = { q -> viewModel.executeSearch(q) },
-                                onFilterSelect = viewModel::onSearchFilterSelect,
-                                onRemoveRecent = viewModel::removeRecentSearch,
-                                onClearRecents = viewModel::clearRecentSearches,
-                                onPlaySong = { song -> viewModel.player.playSong(song, "Search") },
-                                onSongMore = { song ->
-                                    optionSong = song
-                                    optionRemoveFromPlaylistId = null
-                                },
-                                onOpenDetail = openRemoteDetail
-                            )
-
-                            MainTab.LIBRARY -> LibraryScreen(
-                                likedCount = likedSongs.size,
-                                downloadCount = downloadedSongs.size,
-                                playlists = playlists,
-                                localSongs = localSongs,
-                                recentlyPlayed = recentlyPlayed,
-                                currentSongId = playerState.currentSong?.id,
-                                isPlaying = playerState.isPlaying,
-                                downloadedIds = downloadedIds,
-                                bottomPadding = contentBottomPadding,
-                                onCreatePlaylist = {
-                                    pendingSongForNewPlaylist = null
-                                    showCreatePlaylistDialog = true
-                                },
-                                onOpenLiked = {
-                                    lastDetailRequest = null
-                                    showingDetail = true
-                                    viewModel.openLikedSongsDetail()
-                                },
-                                onOpenDownloads = {
-                                    lastDetailRequest = null
-                                    showingDetail = true
-                                    viewModel.openDownloadsDetail()
-                                },
-                                onOpenPlaylist = { plId ->
-                                    lastDetailRequest = null
-                                    showingDetail = true
-                                    viewModel.openUserPlaylistDetail(plId)
-                                },
-                                onScanLocal = viewModel::refreshLocalAudio,
-                                onPlaySong = { song, list, label ->
-                                    val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-                                    viewModel.player.playQueue(list, idx, label)
-                                },
-                                onSongMore = { song ->
-                                    optionSong = song
-                                    optionRemoveFromPlaylistId = null
+                    )
+                },
+                bottomBar = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.background)
+                            .then(if (isTablet) Modifier.navigationBarsPadding() else Modifier)
+                    ) {
+                        FloatingMiniPlayer(
+                            playerState = playerState,
+                            onExpand = { playerExpanded = true },
+                            onTogglePlayPause = { viewModel.player.togglePlayPause() },
+                            onSkipNext = { viewModel.player.skipNext() },
+                            onSkipPrevious = { viewModel.player.skipPrevious() }
+                        )
+                        if (!isTablet) {
+                            CrispBottomBar(
+                                activeTab = activeTab,
+                                onSelectTab = { tab ->
+                                    activeTab = tab
+                                    showingDetail = false
                                 }
                             )
-
-                            MainTab.SETTINGS -> SettingsScreen(
-                                settings = settings.copy(eqSettings = eqState),
-                                downloadBytes = downloadTotalBytes,
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                val contentBottomPadding = PaddingValues(
+                    bottom = innerPadding.calculateBottomPadding()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                ) {
+                    AnimatedContent(
+                        targetState = if (showingDetail) null else activeTab,
+                        transitionSpec = {
+                            fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(110))
+                        },
+                        label = "tabFade"
+                    ) { tab ->
+                        if (tab == null) {
+                            DetailScreen(
+                                detailState = detailState,
+                                currentSongId = playerState.currentSong?.id,
+                                isPlaying = playerState.isPlaying,
+                                downloadedIds = downloadedIds,
                                 bottomPadding = contentBottomPadding,
-                                onThemeModeChange = viewModel::setThemeMode,
-                                onDynamicAccentChange = viewModel::setDynamicAccent,
-                                onAudioQualityChange = viewModel::setAudioQuality,
-                                onSkipSilenceChange = viewModel::setSkipSilence,
-                                onAutoplayRadioChange = viewModel::setAutoplayRadio,
-                                onClearLyricsCache = viewModel::clearLyricsCache,
-                                onClearHistory = viewModel::clearHistory,
-                                onSignInClick = { showingLogin = true },
-                                onSignOutClick = viewModel::signOutYouTube,
-                                onOpenEqualizer = { showEqSheet = true }
+                                onBack = { showingDetail = false },
+                                onRetry = {
+                                    lastDetailRequest?.let { (id, type) -> viewModel.openRemoteDetail(id, type) }
+                                },
+                                onPlayAll = { songs, startIdx, label, shuffle ->
+                                    viewModel.player.playQueue(songs, startIdx, label, shuffle)
+                                },
+                                onSongMore = { song ->
+                                    optionSong = song
+                                    val curDetail = detailState.data
+                                    optionRemoveFromPlaylistId = if (curDetail?.isUserCreated == true) curDetail.id else null
+                                },
+                                onOpenAlbum = { albumId -> openRemoteDetail(albumId, DetailType.ALBUM) },
+                                onEditPlaylist = { id, name, desc -> editingPlaylist = Triple(id, name, desc) },
+                                onDeletePlaylist = { id ->
+                                    viewModel.deletePlaylist(id)
+                                    showingDetail = false
+                                }
                             )
+                        } else {
+                            when (tab) {
+                                MainTab.HOME -> HomeScreen(
+                                    homeState = homeState,
+                                    recentlyPlayed = recentlyPlayed,
+                                    currentSongId = playerState.currentSong?.id,
+                                    isPlaying = playerState.isPlaying,
+                                    accountAvatarUrl = settings.ytAccountAvatarUrl,
+                                    isSignedIn = settings.isSignedIn,
+                                    bottomPadding = contentBottomPadding,
+                                    onShelfItemClick = { item ->
+                                        viewModel.handleShelfItemClick(item, openRemoteDetail)
+                                    },
+                                    onPlaySong = { song -> viewModel.player.playSong(song, "Quick picks") },
+                                    onPlayQueue = { songs, startIdx, label ->
+                                        viewModel.player.playQueue(songs, startIdx, label, false)
+                                    },
+                                    onSelectMood = { params -> viewModel.loadHome(params) },
+                                    onSearchMood = { query ->
+                                        activeTab = MainTab.SEARCH
+                                        viewModel.onSearchQueryChange(query)
+                                        viewModel.executeSearch(query)
+                                    },
+                                    onSongMore = { song ->
+                                        optionSong = song
+                                        optionRemoveFromPlaylistId = null
+                                    },
+                                    onQuickSearchClick = { activeTab = MainTab.SEARCH },
+                                    onAccountClick = {
+                                        if (settings.isSignedIn) activeTab = MainTab.SETTINGS
+                                        else showingLogin = true
+                                    },
+                                    onRetry = { viewModel.loadHome(null) }
+                                )
+
+                                MainTab.SEARCH -> SearchScreen(
+                                    searchState = searchState,
+                                    recentSearches = settings.recentSearches,
+                                    currentSongId = playerState.currentSong?.id,
+                                    isPlaying = playerState.isPlaying,
+                                    downloadedIds = downloadedIds,
+                                    bottomPadding = contentBottomPadding,
+                                    onQueryChange = viewModel::onSearchQueryChange,
+                                    onSearch = { q -> viewModel.executeSearch(q) },
+                                    onFilterSelect = viewModel::onSearchFilterSelect,
+                                    onRemoveRecent = viewModel::removeRecentSearch,
+                                    onClearRecents = viewModel::clearRecentSearches,
+                                    onPlaySong = { song -> viewModel.player.playSong(song, "Search") },
+                                    onSongMore = { song ->
+                                        optionSong = song
+                                        optionRemoveFromPlaylistId = null
+                                    },
+                                    onOpenDetail = openRemoteDetail
+                                )
+
+                                MainTab.LIBRARY -> LibraryScreen(
+                                    likedCount = likedSongs.size,
+                                    downloadCount = downloadedSongs.size,
+                                    playlists = playlists,
+                                    localSongs = localSongs,
+                                    recentlyPlayed = recentlyPlayed,
+                                    currentSongId = playerState.currentSong?.id,
+                                    isPlaying = playerState.isPlaying,
+                                    downloadedIds = downloadedIds,
+                                    bottomPadding = contentBottomPadding,
+                                    onCreatePlaylist = {
+                                        pendingSongForNewPlaylist = null
+                                        showCreatePlaylistDialog = true
+                                    },
+                                    onOpenLiked = {
+                                        lastDetailRequest = null
+                                        showingDetail = true
+                                        viewModel.openLikedSongsDetail()
+                                    },
+                                    onOpenDownloads = {
+                                        lastDetailRequest = null
+                                        showingDetail = true
+                                        viewModel.openDownloadsDetail()
+                                    },
+                                    onOpenPlaylist = { plId ->
+                                        lastDetailRequest = null
+                                        showingDetail = true
+                                        viewModel.openUserPlaylistDetail(plId)
+                                    },
+                                    onScanLocal = viewModel::refreshLocalAudio,
+                                    onPlaySong = { song, list, label ->
+                                        val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                                        viewModel.player.playQueue(list, idx, label)
+                                    },
+                                    onSongMore = { song ->
+                                        optionSong = song
+                                        optionRemoveFromPlaylistId = null
+                                    }
+                                )
+
+                                MainTab.SETTINGS -> SettingsScreen(
+                                    settings = settings.copy(eqSettings = eqState),
+                                    downloadBytes = downloadTotalBytes,
+                                    bottomPadding = contentBottomPadding,
+                                    onThemeModeChange = viewModel::setThemeMode,
+                                    onDynamicAccentChange = viewModel::setDynamicAccent,
+                                    onAudioQualityChange = viewModel::setAudioQuality,
+                                    onSkipSilenceChange = viewModel::setSkipSilence,
+                                    onAutoplayRadioChange = viewModel::setAutoplayRadio,
+                                    onClearLyricsCache = viewModel::clearLyricsCache,
+                                    onClearHistory = viewModel::clearHistory,
+                                    onSignInClick = { showingLogin = true },
+                                    onSignOutClick = viewModel::signOutYouTube,
+                                    onOpenEqualizer = { showEqSheet = true },
+                                    onOpenFeedback = { showFeedbackSheet = true }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Full-screen Now Playing Overlay
+        // Full-screen Now Playing Overlay (adaptive single/dual pane for phone & tablet)
         AnimatedVisibility(
             visible = playerExpanded && playerState.currentSong != null,
-            enter = slideInVertically(tween(340), initialOffsetY = { it }) + fadeIn(tween(220)),
-            exit = slideOutVertically(tween(280), targetOffsetY = { it }) + fadeOut(tween(180))
+            enter = slideInVertically(tween(320), initialOffsetY = { it }) + fadeIn(tween(200)),
+            exit = slideOutVertically(tween(260), targetOffsetY = { it }) + fadeOut(tween(160))
         ) {
             val currentSong = playerState.currentSong
             FullPlayerOverlay(
@@ -375,11 +414,12 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
                 onResetEq = viewModel::resetEq
             )
         }
+
         // Full-screen YouTube / Google Login WebView Overlay
         AnimatedVisibility(
             visible = showingLogin,
-            enter = slideInVertically(tween(300), initialOffsetY = { it }) + fadeIn(tween(200)),
-            exit = slideOutVertically(tween(260), targetOffsetY = { it }) + fadeOut(tween(180))
+            enter = slideInVertically(tween(280), initialOffsetY = { it }) + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(240), targetOffsetY = { it }) + fadeOut(tween(160))
         ) {
             YouTubeLoginScreen(
                 onBack = { showingLogin = false },
@@ -464,6 +504,13 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
         )
     }
 
+    if (showFeedbackSheet) {
+        FeedbackBottomSheet(
+            onDismiss = { showFeedbackSheet = false },
+            onFeedbackCopied = { viewModel.showToast("Feedback copied to clipboard") }
+        )
+    }
+
     editingPlaylist?.let { (id, name, desc) ->
         CreatePlaylistDialog(
             initialName = name,
@@ -476,6 +523,86 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
                 editingPlaylist = null
             }
         )
+    }
+}
+
+@Composable
+private fun CrispNavRail(
+    activeTab: MainTab,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+
+    Row(modifier = Modifier.fillMaxHeight()) {
+        Column(
+            modifier = Modifier
+                .width(84.dp)
+                .fillMaxHeight()
+                .background(extra.navBarBackground)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Sonora coral play mark
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(extra.accent),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Sonora",
+                    tint = cs.onPrimary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Spacer(Modifier.height(28.dp))
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                MainTab.entries.forEach { tab ->
+                    val selected = activeTab == tab
+                    val tint = if (selected) extra.accent else extra.textMuted
+                    Column(
+                        modifier = Modifier
+                            .width(68.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) extra.surfaceElevated else extra.navBarBackground)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectTab(tab)
+                            }
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.label,
+                            tint = tint,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = tint,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+        VerticalDivider(color = extra.hairline, thickness = 0.5.dp)
     }
 }
 

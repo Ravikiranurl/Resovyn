@@ -14,11 +14,13 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -161,7 +164,7 @@ fun FullPlayerOverlay(
     val baseBg = cs.background
     val topWash = extra.accent.copy(alpha = 0.08f).compositeOver(baseBg)
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(
@@ -187,12 +190,17 @@ fun FullPlayerOverlay(
                 }
             }
             .statusBarsPadding()
-            .navigationBarsPadding()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
+        val isTabletWide = maxWidth >= 700.dp
+        val contentPadH = if (isTabletWide) 48.dp else 24.dp
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp),
+                .fillMaxHeight()
+                .widthIn(max = if (isTabletWide) 1040.dp else 640.dp)
+                .fillMaxWidth()
+                .padding(horizontal = contentPadH),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(10.dp))
@@ -273,121 +281,124 @@ fun FullPlayerOverlay(
                 }
             }
 
-            // Center Stage: Artwork or Active Panel (Lyrics / EQ / Timer / Queue)
-            Box(
+            // Center Stage: Artwork or Active Panel (side-by-side dual pane on tablets!)
+            Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(vertical = 16.dp),
-                contentAlignment = Alignment.Center
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (isTabletWide && activeTab != PlayerPanelTab.NONE) 32.dp else 0.dp)
             ) {
-                AnimatedContent(
-                    targetState = activeTab,
-                    transitionSpec = {
-                        fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120))
-                    },
-                    label = "playerTab"
-                ) { tab ->
-                    when (tab) {
-                        PlayerPanelTab.NONE -> {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1f)
-                                        .pointerInput(song.id) {
-                                            detectHorizontalDragGestures(
-                                                onHorizontalDrag = { _, delta -> artDragX += delta },
-                                                onDragEnd = {
-                                                    when {
-                                                        artDragX < -95f -> {
-                                                            swipeDirection = 1
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            onSkipNext()
-                                                        }
-                                                        artDragX > 95f -> {
-                                                            swipeDirection = -1
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            onSkipPrevious()
-                                                        }
-                                                    }
-                                                    artDragX = 0f
-                                                },
-                                                onDragCancel = { artDragX = 0f }
+                if (isTabletWide || activeTab == PlayerPanelTab.NONE) {
+                    Box(
+                        modifier = Modifier
+                            .weight(if (isTabletWide && activeTab != PlayerPanelTab.NONE) 0.44f else 1f)
+                            .fillMaxHeight()
+                            .pointerInput(song.id) {
+                                detectHorizontalDragGestures(
+                                    onHorizontalDrag = { _, delta -> artDragX += delta },
+                                    onDragEnd = {
+                                        when {
+                                            artDragX < -95f -> {
+                                                swipeDirection = 1
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSkipNext()
+                                            }
+                                            artDragX > 95f -> {
+                                                swipeDirection = -1
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSkipPrevious()
+                                            }
+                                        }
+                                        artDragX = 0f
+                                    },
+                                    onDragCancel = { artDragX = 0f }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedContent(
+                            targetState = song,
+                            transitionSpec = {
+                                (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 2 * swipeDirection } + fadeIn(tween(180))) togetherWith
+                                    (slideOutHorizontally(tween(170)) { -it / 2 * swipeDirection } + fadeOut(tween(130)))
+                            },
+                            label = "swipeCover"
+                        ) { target ->
+                            ArtworkImage(
+                                url = target.highResThumbnailUrl,
+                                contentDescription = target.title,
+                                modifier = Modifier
+                                    .widthIn(max = if (isTabletWide) 420.dp else 380.dp)
+                                    .fillMaxWidth(0.96f)
+                                    .aspectRatio(1f)
+                                    .graphicsLayer {
+                                        translationX = artDragX * 0.55f
+                                        alpha = 1f - (abs(artDragX) / 560f).coerceIn(0f, 0.35f)
+                                    },
+                                shape = RoundedCornerShape(16.dp),
+                                iconSize = 72.dp
+                            )
+                        }
+                    }
+                }
+
+                if (activeTab != PlayerPanelTab.NONE) {
+                    Box(
+                        modifier = Modifier
+                            .weight(if (isTabletWide) 0.56f else 1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedContent(
+                            targetState = activeTab,
+                            transitionSpec = {
+                                fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120))
+                            },
+                            label = "playerTab"
+                        ) { tab ->
+                            when (tab) {
+                                PlayerPanelTab.NONE -> Unit
+                                PlayerPanelTab.LYRICS -> LyricsPanel(lyricsState, playerState.positionMs, onSeek)
+                                PlayerPanelTab.EQ -> {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(vertical = 4.dp)
+                                    ) {
+                                        item {
+                                            EqualizerControlsContent(
+                                                eqSettings = eqSettings,
+                                                onToggleEnabled = onToggleEqEnabled,
+                                                onSelectPreset = onSelectEqPreset,
+                                                onBandChange = onEqBandChange,
+                                                onBassBoostChange = onEqBassBoostChange,
+                                                onReset = onResetEq,
+                                                darkSurfaceOnly = false
                                             )
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AnimatedContent(
-                                        targetState = song,
-                                        transitionSpec = {
-                                            (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 2 * swipeDirection } + fadeIn(tween(180))) togetherWith
-                                                (slideOutHorizontally(tween(170)) { -it / 2 * swipeDirection } + fadeOut(tween(130)))
-                                        },
-                                        label = "swipeCover"
-                                    ) { target ->
-                                        ArtworkImage(
-                                            url = target.highResThumbnailUrl,
-                                            contentDescription = target.title,
-                                            modifier = Modifier
-                                                .fillMaxWidth(0.96f)
-                                                .aspectRatio(1f)
-                                                .graphicsLayer {
-                                                    translationX = artDragX * 0.55f
-                                                    alpha = 1f - (abs(artDragX) / 560f).coerceIn(0f, 0.35f)
-                                                },
-                                            shape = RoundedCornerShape(16.dp),
-                                            iconSize = 72.dp
-                                        )
+                                        }
                                     }
                                 }
+                                PlayerPanelTab.AUDIO -> AudioControlsPanel(
+                                    playerState.playbackSpeed,
+                                    playerState.sleepTimerOption,
+                                    playerState.sleepTimerRemainingSec,
+                                    skipSilence,
+                                    onSetSpeed,
+                                    onSetSleepTimer,
+                                    onToggleSkipSilence
+                                )
+                                PlayerPanelTab.QUEUE -> QueuePanel(
+                                    playerState.queue,
+                                    playerState.currentIndex,
+                                    playerState.isPlaying,
+                                    onSelectQueueIndex,
+                                    onMoveQueueItem,
+                                    onRemoveQueueItem,
+                                    onClearQueue
+                                )
                             }
                         }
-
-                        PlayerPanelTab.LYRICS -> LyricsPanel(lyricsState, playerState.positionMs, onSeek)
-
-                        PlayerPanelTab.EQ -> {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(vertical = 4.dp)
-                            ) {
-                                item {
-                                    EqualizerControlsContent(
-                                        eqSettings = eqSettings,
-                                        onToggleEnabled = onToggleEqEnabled,
-                                        onSelectPreset = onSelectEqPreset,
-                                        onBandChange = onEqBandChange,
-                                        onBassBoostChange = onEqBassBoostChange,
-                                        onReset = onResetEq,
-                                        darkSurfaceOnly = false
-                                    )
-                                }
-                            }
-                        }
-
-                        PlayerPanelTab.AUDIO -> AudioControlsPanel(
-                            playerState.playbackSpeed,
-                            playerState.sleepTimerOption,
-                            playerState.sleepTimerRemainingSec,
-                            skipSilence,
-                            onSetSpeed,
-                            onSetSleepTimer,
-                            onToggleSkipSilence
-                        )
-
-                        PlayerPanelTab.QUEUE -> QueuePanel(
-                            playerState.queue,
-                            playerState.currentIndex,
-                            playerState.isPlaying,
-                            onSelectQueueIndex,
-                            onMoveQueueItem,
-                            onRemoveQueueItem,
-                            onClearQueue
-                        )
                     }
                 }
             }

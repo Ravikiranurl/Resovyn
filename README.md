@@ -12,11 +12,13 @@ A clean, AMOLED-first Android music streaming app built with **Kotlin**, **Jetpa
 2. Under **Assets**, tap **`Sonora-v*-release.apk`** to download.
 3. Open the downloaded `.apk` on your Android phone (Android 8.0+) and tap **Install**. *(If upgrading from an older debug build, uninstall it once first.)*
 
-*(Direct link for v3.3.0: [`Sonora-v3.3.0-release.apk`](https://github.com/Ravikiranurl/Sonora/releases/download/v3.3.0/Sonora-v3.3.0-release.apk))*
+*(Direct link for v3.4.0: [`Sonora-v3.4.0-release.apk`](https://github.com/Ravikiranurl/Sonora/releases/download/v3.4.0/Sonora-v3.4.0-release.apk))*
 
 ## Features
 
-- **Clean, Easy & 100% Opaque UI** — Minimalist Apple-Music-inspired design with neutral AMOLED, Charcoal Dark, and Light themes, crisp coral accent, border-free tonal surfaces, clean full-width docked mini-player, theme-aware full player with custom slim `SonoraSeekBar` & `SonoraSlider`, and straightforward drill-down Library list with back navigation & delete confirmations.
+- **Android Phone & Tablet Support** — Adaptive Navigation Rail on tablets, foldables, and landscape (`>= 600 dp`), bottom nav bar on phones, responsive 2/3/4-column Search Browse grid, centered reading widths on Library & Settings, and resizeable activity support.
+- **YouTube Music–Style Home** — Crisp coral play-disc header, horizontal mood/activity chips, signature **Quick picks** 4-row paged columns with **Play all**, **Listen again**, **Recommended albums**, and adaptive **More tracks**.
+- **Built-in Feedback Sheet** — Send categorized feedback (*Bug report*, *Song not playing*, *Feature idea*, *Design / UI*) right from Settings with optional device info via pre-filled GitHub Issue or clipboard copy.
 - **Built for Speed (R8 Release Build)** — Shared HTTP/2 connection pool across API resolution, streaming, and downloads; YouTube 403 circuit breaker (skips dead calls immediately); automatic next-track prefetch (`0 ms` skip delay); `350 ms` playback buffer start; global Coil 3 cache (120 MB disk + 25% RAM); and non-debuggable R8-minified Compose runtime.
 - **Built-in 5-Band DSP Equalizer & Bass Boost** — Runs directly inside ExoPlayer's `DefaultAudioSink` PCM pipeline (no flaky OEM `audiofx` issues) with a live sound curve preview, sleek custom sliders, plain-English bands (*Sub Bass*, *Bass*, *Vocals*, *Clarity*, *Treble*), presets, tap-to-zero reset, and distortion protection.
 - **Reliable 4-Tier Ad-Free Streaming** — Exact JioSaavn ID lookup + verified bitrate fallback (`320 → 160 → 96 kbps`), YouTube Music InnerTube (`ANDROID_VR` / `ANDROID` / `IOS`), **SoundCloud API v2** (progressive MP3 & full-length HLS AAC MP4 for anime OSTs, AMVs, phonk & remixes), and artist-aware Audius fallback — plus live source label & automatic switching.

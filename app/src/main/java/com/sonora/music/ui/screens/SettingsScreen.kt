@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Feedback
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lyrics
@@ -87,6 +89,7 @@ fun SettingsScreen(
     onSignInClick: () -> Unit,
     onSignOutClick: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onOpenFeedback: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -122,10 +125,16 @@ fun SettingsScreen(
         )
     }
 
-    LazyColumn(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(cs.background),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 760.dp),
         contentPadding = PaddingValues(
             top = 12.dp,
             start = 16.dp,
@@ -400,9 +409,16 @@ fun SettingsScreen(
             }
         }
 
-        // About
+        // Support & Feedback
         item {
-            SettingsGroup(title = "About") {
+            SettingsGroup(title = "Feedback & About") {
+                SettingsActionRow(
+                    icon = Icons.Outlined.Feedback,
+                    title = "Send feedback",
+                    subtitle = "Report a bug, missing song, or suggest a feature",
+                    onClick = onOpenFeedback
+                )
+                HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
                 SettingsActionRow(
                     icon = Icons.Outlined.Code,
                     title = "Sonora",
@@ -416,6 +432,7 @@ fun SettingsScreen(
                 )
             }
         }
+    }
     }
 }
 

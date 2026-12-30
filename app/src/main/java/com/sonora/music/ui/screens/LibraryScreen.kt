@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -127,10 +128,16 @@ fun LibraryScreen(
         if (hasAudioPermission) onScanLocal()
     }
 
-    LazyColumn(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(cs.background),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 820.dp),
         contentPadding = PaddingValues(
             top = 12.dp,
             bottom = bottomPadding.calculateBottomPadding() + 24.dp
@@ -327,6 +334,7 @@ fun LibraryScreen(
                 }
             }
         }
+    }
     }
 }
 
