@@ -34,12 +34,32 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class HomeCategoryShelf(
+    val title: String,
+    val eyebrow: String,
+    val query: String,
+    val songs: List<Song> = emptyList(),
+    val isLoading: Boolean = true
+)
+
 data class HomeUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
     val moods: List<MoodChip> = emptyList(),
     val selectedMoodParams: String? = null,
-    val sections: List<HomeSection> = emptyList()
+    val sections: List<HomeSection> = emptyList(),
+    val categoryShelves: List<HomeCategoryShelf> = DEFAULT_HOME_CATEGORIES
+)
+
+private val DEFAULT_HOME_CATEGORIES = listOf(
+    HomeCategoryShelf("Bollywood", "TRENDING HINDI HITS", "Bollywood trending hits"),
+    HomeCategoryShelf("Anime & AMV", "OPENINGS & OSTS", "Anime opening OST"),
+    HomeCategoryShelf("Hip-Hop", "RAP & BEATS", "Hip hop rap hits"),
+    HomeCategoryShelf("Phonk", "BASS & DRIFT", "Phonk drift bass"),
+    HomeCategoryShelf("Lo-Fi", "CHILL & FOCUS", "Lofi chill beats"),
+    HomeCategoryShelf("Workout", "HIGH-ENERGY PUMP", "Workout gym hits"),
+    HomeCategoryShelf("Pop Hits", "GLOBAL CHARTS", "Top pop hits"),
+    HomeCategoryShelf("Classics", "TIMELESS EVERGREENS", "Retro evergreen classics")
 )
 
 data class SearchUiState(
@@ -131,6 +151,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         loadHome(null)
+        loadHomeCategoryShelves()
         observeCurrentTrackForEffects()
     }
 
@@ -146,6 +167,26 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 if (song != null && _lyricsState.value.songId != song.id) {
                     loadLyricsFor(song)
+                }
+            }
+        }
+    }
+
+    fun loadHomeCategoryShelves(forceRefresh: Boolean = false) {
+        val current = _homeState.value.categoryShelves
+        if (!forceRefresh && current.all { it.songs.isNotEmpty() }) return
+        current.forEachIndexed { index, shelf ->
+            if (!forceRefresh && shelf.songs.isNotEmpty()) return@forEachIndexed
+            viewModelScope.launch {
+                val songs = runCatching {
+                    repo.search(shelf.query, SearchFilter.SONGS).songs.take(12)
+                }.getOrDefault(emptyList())
+                _homeState.update { prev ->
+                    val updated = prev.categoryShelves.toMutableList()
+                    if (index < updated.size) {
+                        updated[index] = updated[index].copy(songs = songs, isLoading = false)
+                    }
+                    prev.copy(categoryShelves = updated)
                 }
             }
         }

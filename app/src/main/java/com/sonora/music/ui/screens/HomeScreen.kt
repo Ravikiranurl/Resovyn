@@ -23,7 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -42,16 +42,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.sonora.music.domain.HomeShelfItem
 import com.sonora.music.domain.ShelfItemType
 import com.sonora.music.domain.Song
+import com.sonora.music.ui.HomeCategoryShelf
 import com.sonora.music.ui.HomeUiState
 import com.sonora.music.ui.components.ArtworkImage
 import com.sonora.music.ui.components.EqualizerBars
@@ -59,23 +59,14 @@ import com.sonora.music.ui.components.ErrorStateView
 import com.sonora.music.ui.components.LoadingShimmerCards
 import com.sonora.music.ui.theme.LocalSonoraColors
 
-private val FallbackMoods = listOf(
-    "Energize" to "Energizing upbeat music",
-    "Relax" to "Relaxing chill music",
-    "Workout" to "Workout gym hits",
-    "Focus" to "Focus study instrumental",
-    "Feel good" to "Feel good happy songs",
-    "Party" to "Party dance hits",
-    "Sad" to "Sad emotional songs"
-)
-
 /**
- * Clean, 100% opaque YouTube Music–style Home screen with responsive support for Android phones and tablets:
- * - Signature Sonora play-disc brand header
- * - Horizontal mood & activity chip bar
- * - "Quick picks" 4-row horizontally paged song columns + "Play all" pill
- * - "Listen again" & "Recommended albums" horizontal shelves
- * - Clean adaptive "More tracks" list (2 columns on wide tablets)
+ * YouTube Music–style Home screen with zero sign-in clutter:
+ * - Clean Sonora brand header (Search + EQ shortcuts, NO login icon)
+ * - Horizontal Category filter chips (All, Bollywood, Anime & AMV, Hip-Hop, Phonk, Lo-Fi, Workout, Pop Hits, Classics)
+ * - "Listen again" horizontal card shelf
+ * - "Recommended albums" horizontal card shelf
+ * - "Quick picks" 4-row horizontally paged YouTube Music columns + "Play all"
+ * - Live Browse Category Shelves styled EXACTLY like "Listen again" & "Recommended albums"!
  */
 @Composable
 fun HomeScreen(
@@ -83,24 +74,20 @@ fun HomeScreen(
     recentlyPlayed: List<Song>,
     currentSongId: String?,
     isPlaying: Boolean,
-    accountAvatarUrl: String?,
-    isSignedIn: Boolean,
     bottomPadding: PaddingValues,
     onShelfItemClick: (HomeShelfItem) -> Unit,
     onPlaySong: (Song) -> Unit,
     onPlayQueue: (List<Song>, Int, String) -> Unit,
-    onSelectMood: (String?) -> Unit,
-    onSearchMood: (String) -> Unit,
     onSongMore: (Song) -> Unit,
     onQuickSearchClick: () -> Unit,
-    onAccountClick: () -> Unit,
+    onOpenEqualizer: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extra = LocalSonoraColors.current
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    var selectedFallbackMood by remember { mutableStateOf<String?>(null) }
+    var selectedCategoryTitle by remember { mutableStateOf<String?>(null) }
 
     val allSongs = remember(homeState.sections, recentlyPlayed) {
         val feedSongs = homeState.sections
@@ -117,15 +104,16 @@ fun HomeScreen(
             .distinctBy { it.id }
     }
 
-    val quickPickSongs = remember(allSongs) { allSongs.take(16) }
-    val quickPickColumns = remember(quickPickSongs) { quickPickSongs.chunked(4) }
     val listenAgainSongs = remember(recentlyPlayed, allSongs) {
         (if (recentlyPlayed.size >= 4) recentlyPlayed else allSongs).take(12)
     }
-    val moreTracks = remember(allSongs, quickPickSongs) {
-        val usedIds = quickPickSongs.map { it.id }.toSet()
-        val rest = allSongs.filterNot { it.id in usedIds }
-        if (rest.isNotEmpty()) rest.take(24) else allSongs.take(16)
+    val quickPickSongs = remember(allSongs) { allSongs.take(16) }
+    val quickPickColumns = remember(quickPickSongs) { quickPickSongs.chunked(4) }
+
+    val selectedShelf: HomeCategoryShelf? = remember(selectedCategoryTitle, homeState.categoryShelves) {
+        selectedCategoryTitle?.let { title ->
+            homeState.categoryShelves.firstOrNull { it.title == title }
+        }
     }
 
     BoxWithConstraints(
@@ -133,8 +121,8 @@ fun HomeScreen(
             .fillMaxSize()
             .background(cs.background)
     ) {
-        val isWideTablet = maxWidth >= 840.dp
         val isMediumOrTablet = maxWidth >= 600.dp
+        val isWideTablet = maxWidth >= 840.dp
         val quickColWidth = if (isMediumOrTablet) 330.dp else (maxWidth * 0.85f).coerceAtLeast(272.dp)
         val cardSize = if (isMediumOrTablet) 168.dp else 148.dp
 
@@ -146,7 +134,7 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // YouTube Music–style Brand Header
+            // Clean YouTube Music–style Brand Header (NO useless sign-in icon!)
             item(key = "header") {
                 Row(
                     modifier = Modifier
@@ -184,6 +172,17 @@ fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenEqualizer()
+                        }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Equalizer,
+                                contentDescription = "Equalizer",
+                                tint = cs.onBackground,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                        IconButton(onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onQuickSearchClick()
                         }) {
                             Icon(
@@ -193,283 +192,292 @@ fun HomeScreen(
                                 modifier = Modifier.size(24.dp)
                             )
                         }
-                        IconButton(onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onAccountClick()
-                        }) {
-                            if (isSignedIn && !accountAvatarUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = accountAvatarUrl,
-                                    contentDescription = "Account",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(30.dp).clip(CircleShape)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.AccountCircle,
-                                    contentDescription = "Account",
-                                    tint = if (isSignedIn) extra.accent else extra.textMuted,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }
 
-            // Horizontal Mood / Activity Chips (YT Music signature!)
-            item(key = "mood_chips") {
+            // Horizontal Category Filter Chips (filters Home IN PLACE!)
+            item(key = "category_chips") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val hasRemoteMoods = homeState.moods.isNotEmpty()
-                    item(key = "mood_all") {
-                        val allSelected = homeState.selectedMoodParams == null && selectedFallbackMood == null
-                        YtMoodChip(
+                    item(key = "chip_all") {
+                        HomeCategoryChip(
                             label = "All",
-                            selected = allSelected,
+                            selected = selectedCategoryTitle == null,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedFallbackMood = null
-                                onSelectMood(null)
+                                selectedCategoryTitle = null
                             }
                         )
                     }
-                    if (hasRemoteMoods) {
-                        items(homeState.moods, key = { "rm_${it.title}_${it.params}" }) { mood ->
-                            val selected = homeState.selectedMoodParams == mood.params
-                            YtMoodChip(
-                                label = mood.title,
-                                selected = selected,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedFallbackMood = null
-                                    onSelectMood(if (selected) null else mood.params)
-                                }
-                            )
-                        }
-                    } else {
-                        items(FallbackMoods, key = { "fm_${it.first}" }) { (label, query) ->
-                            val selected = selectedFallbackMood == label
-                            YtMoodChip(
-                                label = label,
-                                selected = selected,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedFallbackMood = label
-                                    onSearchMood(query)
-                                }
-                            )
-                        }
+                    items(homeState.categoryShelves, key = { "chip_${it.title}" }) { shelf ->
+                        HomeCategoryChip(
+                            label = shelf.title,
+                            selected = selectedCategoryTitle == shelf.title,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedCategoryTitle = if (selectedCategoryTitle == shelf.title) null else shelf.title
+                            }
+                        )
                     }
                 }
             }
 
-            when {
-                homeState.isLoading && homeState.sections.isEmpty() -> {
-                    item(key = "loading") { LoadingShimmerCards() }
+            // Focused single-category view right on Home when user taps a category chip
+            if (selectedShelf != null) {
+                item(key = "focused_shelf_header") {
+                    HomeShelfHeaderRow(
+                        eyebrow = selectedShelf.eyebrow,
+                        title = selectedShelf.title,
+                        showPlayAll = selectedShelf.songs.isNotEmpty(),
+                        onPlayAll = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPlayQueue(selectedShelf.songs, 0, selectedShelf.title)
+                        }
+                    )
                 }
-                homeState.error != null && homeState.sections.isEmpty() -> {
-                    item(key = "error") { ErrorStateView(message = homeState.error, onRetry = onRetry) }
-                }
-                else -> {
-                    // 1. YouTube Music Signature "Quick picks" (4-row paged horizontal columns)
-                    if (quickPickColumns.isNotEmpty()) {
-                        item(key = "quick_picks") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "START RADIO FROM A SONG",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                letterSpacing = 0.8.sp,
-                                                fontWeight = FontWeight.Medium
-                                            ),
-                                            color = extra.textMuted
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = "Quick picks",
-                                            style = MaterialTheme.typography.headlineMedium.copy(
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = cs.onBackground
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .border(0.9.dp, extra.hairline, CircleShape)
-                                            .clickable {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onPlayQueue(quickPickSongs, 0, "Quick picks")
-                                            }
-                                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = "Play all",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = cs.onBackground
-                                        )
-                                    }
-                                }
 
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    items(quickPickColumns.size, key = { "qp_col_$it" }) { colIdx ->
-                                        val columnSongs = quickPickColumns[colIdx]
-                                        Column(
-                                            modifier = Modifier.width(quickColWidth),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            columnSongs.forEachIndexed { rowIdx, song ->
-                                                val globalIdx = colIdx * 4 + rowIdx
-                                                QuickPickRow(
-                                                    song = song,
-                                                    isCurrent = song.id == currentSongId,
-                                                    isPlaying = isPlaying,
-                                                    onClick = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        onPlayQueue(quickPickSongs, globalIdx, "Quick picks")
-                                                    },
-                                                    onMoreClick = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        onSongMore(song)
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                when {
+                    selectedShelf.isLoading && selectedShelf.songs.isEmpty() -> {
+                        item(key = "focused_loading") { LoadingShelfRow(cardSize) }
                     }
-
-                    // 2. "Listen again" Horizontal Card Carousel
-                    if (listenAgainSongs.size >= 3) {
-                        item(key = "listen_again") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                YtSectionHeader(
-                                    eyebrow = if (recentlyPlayed.isNotEmpty()) "KEEP LISTENING" else "FOR YOU",
-                                    title = if (recentlyPlayed.isNotEmpty()) "Listen again" else "Picked for you"
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(listenAgainSongs, key = { "la_${it.id}" }) { song ->
-                                        YtSquareSongCard(
-                                            song = song,
-                                            isCurrent = song.id == currentSongId,
-                                            isPlaying = isPlaying,
-                                            size = cardSize,
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onPlaySong(song)
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. "Recommended albums" Shelf
-                    if (allAlbums.isNotEmpty()) {
-                        item(key = "albums_shelf") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                YtSectionHeader(
-                                    eyebrow = "DISCOVER",
-                                    title = "Recommended albums"
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(allAlbums.take(16), key = { "alb_${it.id}" }) { album ->
-                                        YtAlbumCard(
-                                            item = album,
-                                            size = cardSize,
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onShelfItemClick(album)
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 4. "More tracks" (single column on phone, crisp 2-column grid on wide tablets)
-                    if (moreTracks.isNotEmpty()) {
-                        item(key = "more_tracks_header") {
-                            YtSectionHeader(
-                                eyebrow = "TRENDING & NEW",
-                                title = "More tracks"
+                    selectedShelf.songs.isEmpty() -> {
+                        item(key = "focused_empty") {
+                            Text(
+                                text = "Couldn't load ${selectedShelf.title} right now. Tap Retry below.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = extra.textMuted,
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
+                    }
+                    else -> {
+                        item(key = "focused_cards") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(selectedShelf.songs, key = { "fc_${selectedShelf.title}_${it.id}" }) { song ->
+                                    val idx = selectedShelf.songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                                    HomeSquareSongCard(
+                                        song = song,
+                                        isCurrent = song.id == currentSongId,
+                                        isPlaying = isPlaying,
+                                        size = cardSize,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onPlayQueue(selectedShelf.songs, idx, selectedShelf.title)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
                         if (isWideTablet) {
-                            val pairs = moreTracks.chunked(2)
-                            items(pairs.size, key = { "mt_pair_$it" }) { pIdx ->
-                                val pair = pairs[pIdx]
+                            val pairs = selectedShelf.songs.chunked(2)
+                            items(pairs.size, key = { "ft_${selectedShelf.title}_$it" }) { pIdx ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(18.dp)
                                 ) {
-                                    pair.forEach { song ->
-                                        QuickPickRow(
+                                    pairs[pIdx].forEach { song ->
+                                        val idx = selectedShelf.songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                                        HomeQuickPickRow(
                                             song = song,
                                             isCurrent = song.id == currentSongId,
                                             isPlaying = isPlaying,
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onPlaySong(song)
-                                            },
-                                            onMoreClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSongMore(song)
-                                            },
+                                            onClick = { onPlayQueue(selectedShelf.songs, idx, selectedShelf.title) },
+                                            onMoreClick = { onSongMore(song) },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    if (pairs[pIdx].size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         } else {
-                            items(moreTracks.size, key = { "mt_${moreTracks[it].id}_$it" }) { idx ->
-                                val song = moreTracks[idx]
+                            items(selectedShelf.songs.size, key = { "fr_${selectedShelf.title}_${selectedShelf.songs[it].id}_$it" }) { idx ->
+                                val song = selectedShelf.songs[idx]
                                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                    QuickPickRow(
+                                    HomeQuickPickRow(
                                         song = song,
                                         isCurrent = song.id == currentSongId,
                                         isPlaying = isPlaying,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onPlaySong(song)
-                                        },
-                                        onMoreClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSongMore(song)
-                                        }
+                                        onClick = { onPlayQueue(selectedShelf.songs, idx, selectedShelf.title) },
+                                        onMoreClick = { onSongMore(song) }
                                     )
-                                    if (idx < moreTracks.lastIndex) {
+                                    if (idx < selectedShelf.songs.lastIndex) {
                                         HorizontalDivider(
                                             color = extra.hairline,
                                             thickness = 0.5.dp,
                                             modifier = Modifier.padding(start = 66.dp)
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // "All" Home Feed: Listen again + Recommended albums + Quick picks + Browse Category Shelves!
+                when {
+                    homeState.isLoading && homeState.sections.isEmpty() && homeState.categoryShelves.all { it.songs.isEmpty() } -> {
+                        item(key = "loading") { LoadingShimmerCards() }
+                    }
+                    homeState.error != null && homeState.sections.isEmpty() && homeState.categoryShelves.all { it.songs.isEmpty() } -> {
+                        item(key = "error") { ErrorStateView(message = homeState.error, onRetry = onRetry) }
+                    }
+                    else -> {
+                        // 1. Listen again shelf
+                        if (listenAgainSongs.isNotEmpty()) {
+                            item(key = "listen_again") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    HomeShelfHeaderRow(
+                                        eyebrow = if (recentlyPlayed.isNotEmpty()) "KEEP LISTENING" else "FOR YOU",
+                                        title = if (recentlyPlayed.isNotEmpty()) "Listen again" else "Picked for you",
+                                        showPlayAll = true,
+                                        onPlayAll = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onPlayQueue(listenAgainSongs, 0, "Listen again")
+                                        }
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        items(listenAgainSongs, key = { "la_${it.id}" }) { song ->
+                                            val idx = listenAgainSongs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                                            HomeSquareSongCard(
+                                                song = song,
+                                                isCurrent = song.id == currentSongId,
+                                                isPlaying = isPlaying,
+                                                size = cardSize,
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onPlayQueue(listenAgainSongs, idx, "Listen again")
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2. Recommended albums shelf
+                        if (allAlbums.isNotEmpty()) {
+                            item(key = "albums_shelf") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    HomeShelfHeaderRow(
+                                        eyebrow = "DISCOVER",
+                                        title = "Recommended albums",
+                                        showPlayAll = false,
+                                        onPlayAll = {}
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        items(allAlbums.take(16), key = { "alb_${it.id}" }) { album ->
+                                            HomeAlbumCard(
+                                                item = album,
+                                                size = cardSize,
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onShelfItemClick(album)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Quick picks (YouTube Music 4-row paged columns)
+                        if (quickPickColumns.isNotEmpty()) {
+                            item(key = "quick_picks") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    HomeShelfHeaderRow(
+                                        eyebrow = "START RADIO FROM A SONG",
+                                        title = "Quick picks",
+                                        showPlayAll = true,
+                                        onPlayAll = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onPlayQueue(quickPickSongs, 0, "Quick picks")
+                                        }
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        items(quickPickColumns.size, key = { "qp_col_$it" }) { colIdx ->
+                                            val columnSongs = quickPickColumns[colIdx]
+                                            Column(
+                                                modifier = Modifier.width(quickColWidth),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                columnSongs.forEachIndexed { rowIdx, song ->
+                                                    val globalIdx = colIdx * 4 + rowIdx
+                                                    HomeQuickPickRow(
+                                                        song = song,
+                                                        isCurrent = song.id == currentSongId,
+                                                        isPlaying = isPlaying,
+                                                        onClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            onPlayQueue(quickPickSongs, globalIdx, "Quick picks")
+                                                        },
+                                                        onMoreClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            onSongMore(song)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4. Browse Category Shelves — styled EXACTLY like "Listen again" & "Recommended albums"!
+                        items(
+                            items = homeState.categoryShelves,
+                            key = { "cat_shelf_${it.title}" }
+                        ) { shelf ->
+                            if (shelf.isLoading || shelf.songs.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    HomeShelfHeaderRow(
+                                        eyebrow = shelf.eyebrow,
+                                        title = shelf.title,
+                                        showPlayAll = shelf.songs.isNotEmpty(),
+                                        onPlayAll = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onPlayQueue(shelf.songs, 0, shelf.title)
+                                        }
+                                    )
+                                    if (shelf.isLoading && shelf.songs.isEmpty()) {
+                                        LoadingShelfRow(cardSize)
+                                    } else {
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            items(shelf.songs, key = { "cs_${shelf.title}_${it.id}" }) { song ->
+                                                val idx = shelf.songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                                                HomeSquareSongCard(
+                                                    song = song,
+                                                    isCurrent = song.id == currentSongId,
+                                                    isPlaying = isPlaying,
+                                                    size = cardSize,
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onPlayQueue(shelf.songs, idx, shelf.title)
+                                                    }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -482,7 +490,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun YtMoodChip(
+private fun HomeCategoryChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit
@@ -508,32 +516,96 @@ private fun YtMoodChip(
 }
 
 @Composable
-private fun YtSectionHeader(
+private fun HomeShelfHeaderRow(
     eyebrow: String,
-    title: String
+    title: String,
+    showPlayAll: Boolean,
+    onPlayAll: () -> Unit
 ) {
     val extra = LocalSonoraColors.current
     val cs = MaterialTheme.colorScheme
-    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-        Text(
-            text = eyebrow,
-            style = MaterialTheme.typography.labelSmall.copy(
-                letterSpacing = 0.8.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = extra.textMuted
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            color = cs.onBackground
-        )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = eyebrow,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    letterSpacing = 0.8.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = extra.textMuted
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = cs.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (showPlayAll) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .border(0.9.dp, extra.hairline, CircleShape)
+                    .clickable(onClick = onPlayAll)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Play all",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = cs.onBackground
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun QuickPickRow(
+private fun LoadingShelfRow(cardSize: Dp) {
+    val extra = LocalSonoraColors.current
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(4) {
+            Column(modifier = Modifier.width(cardSize)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(extra.surfaceElevated)
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.75f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(extra.surfaceElevated)
+                )
+                Spacer(Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.5f)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(extra.surfaceElevated)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickPickRow(
     song: Song,
     isCurrent: Boolean,
     isPlaying: Boolean,
@@ -610,11 +682,11 @@ private fun QuickPickRow(
 }
 
 @Composable
-private fun YtSquareSongCard(
+private fun HomeSquareSongCard(
     song: Song,
     isCurrent: Boolean,
     isPlaying: Boolean,
-    size: androidx.compose.ui.unit.Dp,
+    size: Dp,
     onClick: () -> Unit
 ) {
     val extra = LocalSonoraColors.current
@@ -667,9 +739,9 @@ private fun YtSquareSongCard(
 }
 
 @Composable
-private fun YtAlbumCard(
+private fun HomeAlbumCard(
     item: HomeShelfItem,
-    size: androidx.compose.ui.unit.Dp,
+    size: Dp,
     onClick: () -> Unit
 ) {
     val extra = LocalSonoraColors.current

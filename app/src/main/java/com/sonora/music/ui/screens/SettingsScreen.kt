@@ -86,8 +86,6 @@ fun SettingsScreen(
     onAutoplayRadioChange: (Boolean) -> Unit,
     onClearLyricsCache: () -> Unit,
     onClearHistory: () -> Unit,
-    onSignInClick: () -> Unit,
-    onSignOutClick: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenFeedback: () -> Unit,
     modifier: Modifier = Modifier
@@ -149,92 +147,6 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.displaySmall,
                 color = cs.onBackground
             )
-        }
-
-        // Account
-        item {
-            SettingsGroup(title = "Account") {
-                if (settings.isSignedIn) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ArtworkImage(
-                            url = settings.ytAccountAvatarUrl,
-                            contentDescription = settings.ytAccountName ?: "Account",
-                            modifier = Modifier.size(46.dp),
-                            shape = CircleShape,
-                            isArtist = true,
-                            iconSize = 24.dp
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = settings.ytAccountName ?: "YouTube Music",
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = settings.ytAccountHandle?.takeIf { it.isNotBlank() } ?: "Connected",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = extra.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onSignOutClick,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Logout, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Sign out", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.AccountCircle,
-                                contentDescription = null,
-                                tint = extra.accent,
-                                modifier = Modifier.size(34.dp)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("YouTube Music", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "Optional — sign in for personalized picks.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = extra.textMuted
-                                )
-                            }
-                        }
-                        Button(
-                            onClick = onSignInClick,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = cs.onBackground,
-                                contentColor = cs.background
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(44.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Login, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Sign in with Google", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
         }
 
         // Appearance

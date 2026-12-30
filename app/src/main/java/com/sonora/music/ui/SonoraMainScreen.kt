@@ -78,7 +78,6 @@ import com.sonora.music.ui.screens.HomeScreen
 import com.sonora.music.ui.screens.LibraryScreen
 import com.sonora.music.ui.screens.SearchScreen
 import com.sonora.music.ui.screens.SettingsScreen
-import com.sonora.music.ui.screens.YouTubeLoginScreen
 import com.sonora.music.ui.theme.LocalSonoraColors
 
 private enum class MainTab(
@@ -116,7 +115,6 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
 
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var showingDetail by remember { mutableStateOf(false) }
-    var showingLogin by remember { mutableStateOf(false) }
     var showEqSheet by remember { mutableStateOf(false) }
     var showFeedbackSheet by remember { mutableStateOf(false) }
     var lastDetailRequest by remember { mutableStateOf<Pair<String, DetailType>?>(null) }
@@ -136,13 +134,10 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
         }
     }
 
-    BackHandler(enabled = showingLogin) {
-        showingLogin = false
-    }
-    BackHandler(enabled = !showingLogin && playerExpanded) {
+    BackHandler(enabled = playerExpanded) {
         playerExpanded = false
     }
-    BackHandler(enabled = !showingLogin && !playerExpanded && showingDetail) {
+    BackHandler(enabled = !playerExpanded && showingDetail) {
         showingDetail = false
     }
 
@@ -261,32 +256,24 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
                                     recentlyPlayed = recentlyPlayed,
                                     currentSongId = playerState.currentSong?.id,
                                     isPlaying = playerState.isPlaying,
-                                    accountAvatarUrl = settings.ytAccountAvatarUrl,
-                                    isSignedIn = settings.isSignedIn,
                                     bottomPadding = contentBottomPadding,
                                     onShelfItemClick = { item ->
                                         viewModel.handleShelfItemClick(item, openRemoteDetail)
                                     },
-                                    onPlaySong = { song -> viewModel.player.playSong(song, "Quick picks") },
+                                    onPlaySong = { song -> viewModel.player.playSong(song, "Home") },
                                     onPlayQueue = { songs, startIdx, label ->
                                         viewModel.player.playQueue(songs, startIdx, label, false)
-                                    },
-                                    onSelectMood = { params -> viewModel.loadHome(params) },
-                                    onSearchMood = { query ->
-                                        activeTab = MainTab.SEARCH
-                                        viewModel.onSearchQueryChange(query)
-                                        viewModel.executeSearch(query)
                                     },
                                     onSongMore = { song ->
                                         optionSong = song
                                         optionRemoveFromPlaylistId = null
                                     },
                                     onQuickSearchClick = { activeTab = MainTab.SEARCH },
-                                    onAccountClick = {
-                                        if (settings.isSignedIn) activeTab = MainTab.SETTINGS
-                                        else showingLogin = true
-                                    },
-                                    onRetry = { viewModel.loadHome(null) }
+                                    onOpenEqualizer = { showEqSheet = true },
+                                    onRetry = {
+                                        viewModel.loadHome(null)
+                                        viewModel.loadHomeCategoryShelves(forceRefresh = true)
+                                    }
                                 )
 
                                 MainTab.SEARCH -> SearchScreen(
@@ -360,8 +347,6 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
                                     onAutoplayRadioChange = viewModel::setAutoplayRadio,
                                     onClearLyricsCache = viewModel::clearLyricsCache,
                                     onClearHistory = viewModel::clearHistory,
-                                    onSignInClick = { showingLogin = true },
-                                    onSignOutClick = viewModel::signOutYouTube,
                                     onOpenEqualizer = { showEqSheet = true },
                                     onOpenFeedback = { showFeedbackSheet = true }
                                 )
@@ -412,21 +397,6 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
                 onEqBandChange = viewModel::updateEqBand,
                 onEqBassBoostChange = viewModel::updateEqBassBoost,
                 onResetEq = viewModel::resetEq
-            )
-        }
-
-        // Full-screen YouTube / Google Login WebView Overlay
-        AnimatedVisibility(
-            visible = showingLogin,
-            enter = slideInVertically(tween(280), initialOffsetY = { it }) + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(240), targetOffsetY = { it }) + fadeOut(tween(160))
-        ) {
-            YouTubeLoginScreen(
-                onBack = { showingLogin = false },
-                onLoginSuccess = { cookie ->
-                    showingLogin = false
-                    viewModel.onYouTubeLoginSuccess(cookie)
-                }
             )
         }
     }

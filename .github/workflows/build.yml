@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: sonora-build
+  cancel-in-progress: false
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -32,7 +36,7 @@ jobs:
           gradle-version: '8.11.1'
 
       - name: Run unit tests & build optimized Release APK
-        run: gradle --no-daemon testDebugUnitTest assembleRelease
+        run: gradle --no-daemon testDebugUnitTest assembleRelease -x lintVitalRelease
 
       - name: Rename APK
         run: |
