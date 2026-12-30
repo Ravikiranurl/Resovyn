@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -42,12 +43,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.sonora.music.domain.HomeShelfItem
 import com.sonora.music.domain.ShelfItemType
 import com.sonora.music.domain.Song
@@ -61,7 +64,7 @@ import com.sonora.music.ui.theme.LocalSonoraColors
 
 /**
  * YouTube Music–style Home screen with zero sign-in clutter:
- * - Clean Sonora brand header (Search + EQ shortcuts, NO login icon)
+ * - Clean Sonora brand header (Search + EQ + Google Account shortcuts)
  * - Horizontal Category filter chips (All, Bollywood, Anime & AMV, Hip-Hop, Phonk, Lo-Fi, Workout, Pop Hits, Classics)
  * - "Listen again" horizontal card shelf
  * - "Recommended albums" horizontal card shelf
@@ -74,6 +77,8 @@ fun HomeScreen(
     recentlyPlayed: List<Song>,
     currentSongId: String?,
     isPlaying: Boolean,
+    accountAvatarUrl: String?,
+    isSignedIn: Boolean,
     bottomPadding: PaddingValues,
     onShelfItemClick: (HomeShelfItem) -> Unit,
     onPlaySong: (Song) -> Unit,
@@ -81,6 +86,7 @@ fun HomeScreen(
     onSongMore: (Song) -> Unit,
     onQuickSearchClick: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onAccountClick: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -191,6 +197,26 @@ fun HomeScreen(
                                 tint = cs.onBackground,
                                 modifier = Modifier.size(24.dp)
                             )
+                        }
+                        IconButton(onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAccountClick()
+                        }) {
+                            if (isSignedIn && !accountAvatarUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = accountAvatarUrl,
+                                    contentDescription = "Account",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(28.dp).clip(CircleShape)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountCircle,
+                                    contentDescription = "Google Account",
+                                    tint = if (isSignedIn) extra.accent else extra.textMuted,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -9,11 +9,11 @@ enum class EqPreset(
     val bassPercent: Int
 ) {
     FLAT("Flat", "Natural studio sound with no coloration", listOf(0f, 0f, 0f, 0f, 0f), 0),
-    BASS("Bass", "Deep, punchy low end for hip-hop & EDM", listOf(6f, 4f, 0f, 1f, 2f), 55),
-    VOCAL("Vocal", "Clearer, forward voices for acoustic & podcasts", listOf(-2f, 1f, 4f, 3f, 0f), 0),
-    ROCK("Rock", "Energetic lows and crisp guitars & cymbals", listOf(4f, 2f, -1f, 3f, 5f), 25),
-    POP("Pop", "Smooth warmth and balanced vocal lift", listOf(-1f, 2f, 4f, 2f, -1f), 15),
-    LATE_NIGHT("Night", "Fuller bass & softer mids at low volume", listOf(3f, 1f, -2f, 1f, 2f), 30),
+    BASS("Bass", "Deep, punchy low end for hip-hop & EDM", listOf(7.5f, 4.5f, -0.5f, 1.5f, 2.5f), 65),
+    VOCAL("Vocal", "Clearer, forward voices for acoustic & podcasts", listOf(-1.5f, 0.5f, 4.5f, 4f, 1.5f), 0),
+    ROCK("Rock", "Energetic lows and crisp guitars & cymbals", listOf(5f, 2.5f, -1f, 3.5f, 5.5f), 30),
+    POP("Pop", "Warm bass, clear vocals & sparkling highs", listOf(2f, 2.5f, 3.5f, 2.5f, 3f), 25),
+    LATE_NIGHT("Night", "Fuller bass & softer mids at low volume", listOf(4.5f, 1.5f, -2f, 1f, 2.5f), 35),
     CUSTOM("Custom", "Your personalized EQ curve", listOf(0f, 0f, 0f, 0f, 0f), 0)
 }
 

@@ -216,27 +216,27 @@ class EqualizerAudioProcessor(
         }
         val bassBoostDb = (s.bassBoostPercent.coerceIn(0, 100) / 100.0) * MAX_BASS_BOOST_DB
 
-        // Auto-preamp headroom based on strongest boost so output stays crisp and distortion-free
+        // Balanced headroom so boosted EQ sounds fuller and punchier instead of quiet/attenuated
         val peakBoostDb = max(
             bands.maxOrNull() ?: 0.0,
-            bands[0] + bassBoostDb * 0.65
+            bands[0] + bassBoostDb * 0.55
         ).coerceAtLeast(0.0)
-        // Attenuate modestly when boosting heavily (keeps perceived loudness strong while preventing clipping)
-        val preampDb = -(peakBoostDb * 0.55).coerceAtMost(8.0)
+        // Soft-knee limiter protects peaks above 0.94, so only modest attenuation is needed
+        val preampDb = -(peakBoostDb * 0.28).coerceAtMost(4.5)
         preampGain = 10.0.pow(preampDb / 20.0)
 
-        // Band 0: 60 Hz Low-Shelf (Sub Bass)
-        configureLowShelf(filters[0], 60.0.coerceAtMost(nyquistGuard), bands[0], slope = 0.9, sr = sr)
-        // Band 1: 230 Hz Peaking (Bass)
-        configurePeaking(filters[1], 230.0.coerceAtMost(nyquistGuard), bands[1], q = 1.05, sr = sr)
-        // Band 2: 910 Hz Peaking (Vocals / Mids)
-        configurePeaking(filters[2], 910.0.coerceAtMost(nyquistGuard), bands[2], q = 1.15, sr = sr)
-        // Band 3: 3.6 kHz Peaking (Clarity / Presence)
-        configurePeaking(filters[3], 3600.0.coerceAtMost(nyquistGuard), bands[3], q = 1.1, sr = sr)
-        // Band 4: 14 kHz High-Shelf (Treble / Air)
-        configureHighShelf(filters[4], 14_000.0.coerceAtMost(nyquistGuard), bands[4], slope = 0.85, sr = sr)
-        // Dedicated Bass Boost Low-Shelf at 85 Hz
-        configureLowShelf(filters[5], 85.0.coerceAtMost(nyquistGuard), bassBoostDb, slope = 0.85, sr = sr)
+        // Band 0: 65 Hz Low-Shelf (Sub Bass — warm & deep on headphones and speakers)
+        configureLowShelf(filters[0], 65.0.coerceAtMost(nyquistGuard), bands[0], slope = 0.8, sr = sr)
+        // Band 1: 220 Hz Peaking (Punch / Mid-Bass)
+        configurePeaking(filters[1], 220.0.coerceAtMost(nyquistGuard), bands[1], q = 0.85, sr = sr)
+        // Band 2: 950 Hz Peaking (Vocals / Body)
+        configurePeaking(filters[2], 950.0.coerceAtMost(nyquistGuard), bands[2], q = 0.90, sr = sr)
+        // Band 3: 3.5 kHz Peaking (Clarity / Presence)
+        configurePeaking(filters[3], 3500.0.coerceAtMost(nyquistGuard), bands[3], q = 0.90, sr = sr)
+        // Band 4: 12 kHz High-Shelf (Treble / Air — clearly audible on phone speakers & earbuds)
+        configureHighShelf(filters[4], 12_000.0.coerceAtMost(nyquistGuard), bands[4], slope = 0.8, sr = sr)
+        // Dedicated Bass Boost Low-Shelf at 90 Hz
+        configureLowShelf(filters[5], 90.0.coerceAtMost(nyquistGuard), bassBoostDb, slope = 0.75, sr = sr)
     }
 
     private fun configurePeaking(biquad: Biquad, freqHz: Double, gainDb: Double, q: Double, sr: Double) {
@@ -301,7 +301,7 @@ class EqualizerAudioProcessor(
     }
 
     companion object {
-        private const val MAX_BASS_BOOST_DB = 10.0
-        private const val SOFT_CLIP_THRESHOLD = 0.90
+        private const val MAX_BASS_BOOST_DB = 11.5
+        private const val SOFT_CLIP_THRESHOLD = 0.94
     }
 }

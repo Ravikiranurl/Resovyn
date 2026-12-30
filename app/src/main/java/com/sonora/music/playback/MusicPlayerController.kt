@@ -473,6 +473,7 @@ class MusicPlayerController(
     }
 
     fun applyEqSettings(eq: EqSettings) {
+        PlaybackEffectsBus.emit(eq)
         val controller = mediaController ?: return
         val args = Bundle().apply {
             putBoolean(SonoraPlaybackService.ARG_EQ_ENABLED, eq.enabled)

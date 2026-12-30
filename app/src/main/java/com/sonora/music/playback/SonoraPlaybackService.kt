@@ -56,6 +56,15 @@ object PlaybackSourceBus {
     }
 }
 
+object PlaybackEffectsBus {
+    private val _eqSettings = MutableStateFlow<EqSettings?>(null)
+    val eqSettings: StateFlow<EqSettings?> = _eqSettings.asStateFlow()
+
+    fun emit(settings: EqSettings) {
+        _eqSettings.value = settings
+    }
+}
+
 @OptIn(UnstableApi::class)
 class SonoraPlaybackService : MediaSessionService() {
 
@@ -194,13 +203,22 @@ class SonoraPlaybackService : MediaSessionService() {
             }
         })
 
-        // Preload persisted audio settings immediately (works even when launched from Bluetooth/notification)
+        // Preload persisted audio settings and observe live EQ updates directly (zero IPC drops!)
         serviceScope.launch {
             runCatching {
                 val saved = app.repository.settings.first()
                 currentQuality = saved.audioQuality
                 player.skipSilenceEnabled = saved.skipSilence
-                audioEffects.applySettings(saved.eqSettings)
+                if (PlaybackEffectsBus.eqSettings.value == null) {
+                    PlaybackEffectsBus.emit(saved.eqSettings)
+                }
+            }
+        }
+        serviceScope.launch {
+            PlaybackEffectsBus.eqSettings.collect { eq ->
+                if (eq != null) {
+                    audioEffects.applySettings(eq)
+                }
             }
         }
 
@@ -216,6 +234,22 @@ class SonoraPlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityPendingIntent)
             .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult {
+                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(SessionCommand(CMD_SET_SKIP_SILENCE, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_SET_QUALITY, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_INVALIDATE_AND_RETRY, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_SET_EQ, Bundle.EMPTY))
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(commands)
+                        .build()
+                }
+
                 override fun onCustomCommand(
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo,
@@ -250,14 +284,14 @@ class SonoraPlaybackService : MediaSessionService() {
                             val bands = args.getFloatArray(ARG_EQ_BANDS)?.toList()?.takeIf { it.size == 5 }
                                 ?: preset.bandsDb
                             val bass = args.getInt(ARG_EQ_BASS, 0).coerceIn(0, 100)
-                            audioEffects.applySettings(
-                                EqSettings(
-                                    enabled = enabled,
-                                    preset = preset,
-                                    bandsDb = bands,
-                                    bassBoostPercent = bass
-                                )
+                            val updated = EqSettings(
+                                enabled = enabled,
+                                preset = preset,
+                                bandsDb = bands,
+                                bassBoostPercent = bass
                             )
+                            PlaybackEffectsBus.emit(updated)
+                            audioEffects.applySettings(updated)
                         }
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
