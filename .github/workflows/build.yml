@@ -35,8 +35,11 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Run unit tests & build optimized Release APK
-        run: gradle --no-daemon testDebugUnitTest assembleRelease -x lintVitalRelease
+      - name: Run unit tests
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Build optimized Release APK
+        run: gradle --no-daemon assembleRelease -x lintVitalRelease
 
       - name: Rename APK
         run: |
