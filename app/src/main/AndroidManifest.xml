@@ -20,7 +20,7 @@
         android:maxSdkVersion="32" />
 
     <application
-        android:name=".SonoraApp"
+        android:name=".ResovynApp"
         android:allowBackup="true"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
@@ -28,7 +28,7 @@
         android:resizeableActivity="true"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Sonora"
+        android:theme="@style/Theme.Resovyn"
         android:usesCleartextTraffic="false">
 
         <activity
@@ -37,7 +37,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.Sonora"
+            android:theme="@style/Theme.Resovyn"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -46,7 +46,7 @@
         </activity>
 
         <service
-            android:name=".playback.SonoraPlaybackService"
+            android:name=".playback.ResovynPlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>

@@ -1,18 +1,18 @@
-# Sonora
+# Resovyn
 
 A clean, AMOLED-first Android music streaming app built with **Kotlin**, **Jetpack Compose**, **Material 3**, and **Media3 ExoPlayer** — inspired by Metrolist.
 
-[![Download Latest APK](https://img.shields.io/badge/Download-Latest_APK_(Android)-A78BFA?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ravikiranurl/Sonora/releases/latest)
-[![Build & Test](https://github.com/Ravikiranurl/Sonora/actions/workflows/build.yml/badge.svg)](https://github.com/Ravikiranurl/Sonora/actions/workflows/build.yml)
+[![Download Latest APK](https://img.shields.io/badge/Download-Latest_APK_(Android)-A78BFA?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ravikiranurl/Resovyn/releases/latest)
+[![Build & Test](https://github.com/Ravikiranurl/Resovyn/actions/workflows/build.yml/badge.svg)](https://github.com/Ravikiranurl/Resovyn/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 ## Download & Install
 
-1. Open the **[Latest Release page](https://github.com/Ravikiranurl/Sonora/releases/latest)**.
-2. Under **Assets**, tap **`Sonora-v*-release.apk`** to download.
+1. Open the **[Latest Release page](https://github.com/Ravikiranurl/Resovyn/releases/latest)**.
+2. Under **Assets**, tap **`Resovyn-v*-release.apk`** to download.
 3. Open the downloaded `.apk` on your Android phone (Android 8.0+) and tap **Install**. *(If upgrading from an older debug build, uninstall it once first.)*
 
-*(Direct link for v3.6.0: [`Sonora-v3.6.0-release.apk`](https://github.com/Ravikiranurl/Sonora/releases/download/v3.6.0/Sonora-v3.6.0-release.apk))*
+*(Direct link for v4.0.0: [`Resovyn-v4.0.0-release.apk`](https://github.com/Ravikiranurl/Resovyn/releases/download/v4.0.0/Resovyn-v4.0.0-release.apk))*
 
 ## Features
 
@@ -40,8 +40,8 @@ A clean, AMOLED-first Android music streaming app built with **Kotlin**, **Jetpa
 
 1. Clone this repository:
    ```bash
-   git clone https://github.com/Ravikiranurl/Sonora.git
-   cd Sonora
+   git clone https://github.com/Ravikiranurl/Resovyn.git
+   cd Resovyn
    ```
 2. Ensure JDK 17 and Android SDK (Platform 35, Build Tools 35.0.0) are installed.
 3. Create `local.properties` in the project root with your SDK path:
@@ -57,7 +57,7 @@ The APK will be generated at `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Disclaimer
 
-Sonora is an independent open-source client created for educational and personal listening purposes. It is not affiliated with, endorsed by, or sponsored by Google or YouTube.
+Resovyn is an independent open-source client created for educational and personal listening purposes. It is not affiliated with, endorsed by, or sponsored by Google or YouTube.
 
 ## License
 

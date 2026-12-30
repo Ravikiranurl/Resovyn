@@ -4,7 +4,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Minimalist crisp soundwave bars representing Sonora -->
+    <!-- Minimalist crisp soundwave bars representing Resovyn -->
     <path
         android:fillColor="#FFFAFAFC"
         android:pathData="M34,47c0,-2.2 1.8,-4 4,-4s4,1.8 4,4v14c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4z" />

@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Sonora"
+rootProject.name = "Resovyn"
 include(":app")

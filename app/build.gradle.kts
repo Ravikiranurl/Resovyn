@@ -7,15 +7,15 @@ plugins {
 }
 
 android {
-    namespace = "com.sonora.music"
+    namespace = "com.resovyn.music"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.sonora.music"
+        applicationId = "com.resovyn.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "3.6.0"
+        versionCode = 15
+        versionName = "4.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
