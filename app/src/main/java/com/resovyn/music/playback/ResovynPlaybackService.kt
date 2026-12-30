@@ -15,6 +15,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -76,6 +77,7 @@ class ResovynPlaybackService : MediaSessionService() {
     @Volatile
     private var currentQuality: AudioQuality = AudioQuality.HIGH
     private val lastResolvedUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val lastResolvedSource = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val forceRefreshNext = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val pendingHlsSwap = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -101,6 +103,7 @@ class ResovynPlaybackService : MediaSessionService() {
                     app.repository.downloadManager.getLocalFilePath(videoId)
                 }
                 if (localPath != null) {
+                    lastResolvedSource[videoId] = "Offline"
                     PlaybackSourceBus.emit(videoId, "Offline")
                     return@Factory dataSpec.withUri(Uri.fromFile(File(localPath)))
                 }
@@ -121,6 +124,7 @@ class ResovynPlaybackService : MediaSessionService() {
                     )
                 }
                 lastResolvedUrl[videoId] = resolved.url
+                lastResolvedSource[videoId] = resolved.sourceLabel
                 PlaybackSourceBus.emit(videoId, resolved.sourceLabel)
 
                 // If stream is HLS (.m3u8, e.g., SoundCloud), signal instant MediaItem swap so HlsMediaSource is used
@@ -199,6 +203,14 @@ class ResovynPlaybackService : MediaSessionService() {
                         player.prepare()
                         player.play()
                     }
+                    return
+                }
+                val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                val isYouTube = lastResolvedSource[videoId] == "YouTube"
+                if (isYouTube && (httpStatus == 403 || httpStatus == 401 || httpStatus == 410 ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+                ) {
+                    app.repository.innerTube.markYouTubePlaybackFailed(videoId)
                 }
             }
         })
@@ -271,6 +283,10 @@ class ResovynPlaybackService : MediaSessionService() {
                                 ?: player.currentMediaItem?.mediaId
                             if (!videoId.isNullOrBlank()) {
                                 val badUrl = lastResolvedUrl.remove(videoId)
+                                val badSource = lastResolvedSource.remove(videoId)
+                                if (badSource == "YouTube") {
+                                    app.repository.innerTube.markYouTubePlaybackFailed(videoId)
+                                }
                                 app.repository.innerTube.invalidateStreamCache(videoId, badUrl)
                                 forceRefreshNext.add(videoId)
                             }

@@ -261,7 +261,7 @@ class MusicPlayerController(
         controller.prepare()
         controller.play()
 
-        if (loadRadio && !song.isLocal && !song.id.startsWith("saavn_")) {
+        if (loadRadio && !song.isLocal) {
             radioJob?.cancel()
             radioJob = scope.launch {
                 val settings = repository.settings.first()

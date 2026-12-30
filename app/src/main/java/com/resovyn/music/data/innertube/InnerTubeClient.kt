@@ -71,7 +71,12 @@ class InnerTubeClient(
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val streamCache = ConcurrentHashMap<String, ResolvedStream>()
     private val failedUrlsByVideo = ConcurrentHashMap<String, MutableSet<String>>()
-    private val jioSaavn = JioSaavnClient(httpClient)
+    private val ytFailedVideoIds = ConcurrentHashMap.newKeySet<String>()
+    private val probeClient = httpClient.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
     private val soundCloud = SoundCloudClient(httpClient)
 
     fun invalidateStreamCache(videoId: String, failedUrl: String? = null) {
@@ -82,8 +87,23 @@ class InnerTubeClient(
         }
     }
 
+    /**
+     * Records a real ExoPlayer failure (e.g. HTTP 403 on open-ended playback) for a YouTube stream
+     * so retries immediately skip YouTube and fall through to SoundCloud/Audius.
+     */
+    fun markYouTubePlaybackFailed(videoId: String) {
+        if (videoId.isBlank()) return
+        ytFailedVideoIds.add(videoId)
+        streamCache.keys.removeIf { it.startsWith("${videoId}_") }
+        ytConsecutiveFailures++
+        if (ytConsecutiveFailures >= 2) {
+            ytBlockedUntilMs = System.currentTimeMillis() + 10 * 60_000L
+        }
+    }
+
     fun clearFailedUrls(videoId: String) {
         failedUrlsByVideo.remove(videoId)
+        ytFailedVideoIds.remove(videoId)
     }
 
     @Volatile
@@ -206,14 +226,9 @@ class InnerTubeClient(
             if (params.isNullOrBlank()) runCatching { fetchBrowseFeed("FEmusic_explore", null) }.getOrNull()
             else null
         }
-        val saavnDeferred = async<List<HomeSection>> {
-            if (params.isNullOrBlank()) runCatching { jioSaavn.fetchTrendingShelf() }.getOrDefault(emptyList())
-            else emptyList()
-        }
 
         val homeFeed = homeDeferred.await()
         val exploreFeed = exploreDeferred.await()
-        val saavnSections = saavnDeferred.await()
 
         val moods = homeFeed?.moods.orEmpty()
         val combinedSections = mutableListOf<HomeSection>()
@@ -228,9 +243,7 @@ class InnerTubeClient(
             }
         }
 
-        // Put instant-play Top Trending right up front alongside Home & Explore
         addUnique(homeFeed?.sections.orEmpty())
-        addUnique(saavnSections)
         addUnique(exploreFeed?.sections.orEmpty())
 
         if (combinedSections.isEmpty() && homeFeed == null && exploreFeed == null) {
@@ -493,12 +506,6 @@ class InnerTubeClient(
             }
         }
 
-        // Fast JioSaavn fallback/enrichment when searching Songs or All
-        if ((filter == SearchFilter.ALL || filter == SearchFilter.SONGS) && songs.size < 5) {
-            val fallbackSongs = runCatching { jioSaavn.searchSongs(query, 15) }.getOrDefault(emptyList())
-            songs.addAll(fallbackSongs)
-        }
-
         return SearchResults(
             songs = songs.distinctBy { it.id },
             albums = albums.distinctBy { it.browseId },
@@ -729,34 +736,8 @@ class InnerTubeClient(
 
         val errors = mutableListOf<String>()
 
-        // Tier 1A: Exact JioSaavn lookup by ID for `saavn_<id>` tracks (Trending & JioSaavn search)
-        if (videoId.startsWith("saavn_")) {
-            try {
-                val exact = jioSaavn.resolveStreamById(videoId, quality, excludedUrls)
-                if (exact != null) {
-                    streamCache[cacheKey] = exact
-                    return@withContext exact
-                }
-            } catch (e: Exception) {
-                errors.add("JioSaavnId: ${e.message}")
-            }
-        }
-
-        // Tier 1B: Direct full-length 320/160/96 kbps AAC MP4 via JioSaavn search (with bitrate fallback & Range probe)
-        if (title.isNotBlank()) {
-            try {
-                val saavnStream = jioSaavn.resolveStream(title, artist, durationMs, quality, excludedUrls)
-                if (saavnStream != null) {
-                    streamCache[cacheKey] = saavnStream
-                    return@withContext saavnStream
-                }
-            } catch (e: Exception) {
-                errors.add("JioSaavn: ${e.message}")
-            }
-        }
-
-        // Tier 2: YouTube Music InnerTube (auto-skipped for 10 min if blocked/403 so SoundCloud starts fast!)
-        if (!videoId.startsWith("saavn_") && now >= ytBlockedUntilMs) {
+        // Primary: YouTube Music InnerTube (VISIONOS 1.02 first — uncapped, exact videoId & original language!)
+        if (now >= ytBlockedUntilMs && videoId !in ytFailedVideoIds) {
             val vd = ensureVisitorData()
             var gotYt = false
             for (profile in PLAYER_PROFILES) {
@@ -780,7 +761,7 @@ class InnerTubeClient(
             }
         }
 
-        // Tier 3: SoundCloud Public API v2 (full-length MP3 or HLS AAC MP4 — huge anime/AMV/remix/indie catalog!)
+        // Emergency fallback only if all YouTube clients fail: SoundCloud (with cover/foreign-language penalty)
         if (title.isNotBlank()) {
             try {
                 val scStream = soundCloud.resolveStream(title, artist, durationMs, excludedUrls)
@@ -793,22 +774,10 @@ class InnerTubeClient(
             }
         }
 
-        // Tier 4: Audius Open Network fallback (verified reachable + artist-aware match)
-        if (title.isNotBlank()) {
-            try {
-                val audiusStream = jioSaavn.resolveAudiusFallback(title, artist, excludedUrls)
-                if (audiusStream != null) {
-                    streamCache[cacheKey] = audiusStream
-                    return@withContext audiusStream
-                }
-            } catch (e: Exception) {
-                errors.add("Audius: ${e.message}")
-            }
-        }
-
         // If every excluded URL exhausted all tiers, clear the blacklist once so user can retry cleanly
-        if (excludedUrls.isNotEmpty()) {
+        if (excludedUrls.isNotEmpty() || videoId in ytFailedVideoIds) {
             failedUrlsByVideo.remove(videoId)
+            ytFailedVideoIds.remove(videoId)
         }
         throw IllegalStateException("Unable to resolve playable audio stream for $videoId (${errors.take(3).joinToString("; ")})")
     }
@@ -891,7 +860,9 @@ class InnerTubeClient(
 
             val allOrdered = orderCandidates(audioCandidates.ifEmpty { fallbackCandidates }, quality)
             for (picked in allOrdered.take(3)) {
-                if (jioSaavn.verifyPlayableUrl(picked.url, profile.userAgent)) {
+                // Probe with open-ended Range ("bytes=0-") to catch YouTube 1 MiB / PoToken HTTP 403 caps
+                // before handing the URL to ExoPlayer.
+                if (verifyPlayableUrl(picked.url, profile.userAgent, rangeHeader = "bytes=0-")) {
                     return ResolvedStream(
                         url = picked.url,
                         mimeType = picked.mimeType.substringBefore(";"),
@@ -906,6 +877,23 @@ class InnerTubeClient(
             return null
         }
     }
+
+    private fun verifyPlayableUrl(
+        url: String,
+        userAgent: String,
+        rangeHeader: String = "bytes=0-"
+    ): Boolean = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", userAgent)
+            .header("Range", rangeHeader)
+            .build()
+        probeClient.newCall(req).execute().use { resp ->
+            val ct = resp.header("Content-Type").orEmpty()
+            (resp.code == 200 || resp.code == 206) && !ct.contains("text/html", ignoreCase = true)
+        }
+    }.getOrDefault(false)
 
     private fun orderCandidates(candidates: List<AudioCandidate>, quality: AudioQuality): List<AudioCandidate> {
         val targetBps = quality.targetBitrateKbps * 1000
@@ -1154,6 +1142,17 @@ class InnerTubeClient(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
 
         private val PLAYER_PROFILES = listOf(
+            ClientProfile(
+                clientName = "VISIONOS",
+                clientId = "101",
+                clientVersion = "1.02",
+                baseUrl = "https://www.youtube.com",
+                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                deviceMake = "Apple",
+                deviceModel = "RealityDevice17,1",
+                osName = "visionOS",
+                osVersion = "26.5.23O471"
+            ),
             ClientProfile(
                 clientName = "ANDROID_VR",
                 clientId = "28",

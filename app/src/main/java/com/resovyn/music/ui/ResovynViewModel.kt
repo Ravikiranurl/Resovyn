@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -142,6 +143,16 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
+            // Apply saved Google account cookie BEFORE the first YouTube Music Home fetch
+            val initial = repo.settings.first()
+            repo.applyAuthCookie(initial.ytCookie)
+            if (!eqStateInitialized) {
+                eqStateInitialized = true
+                _eqState.value = initial.eqSettings
+            }
+            loadHome(null)
+            loadHomeCategoryShelves()
+
             repo.settings.collect { s ->
                 repo.applyAuthCookie(s.ytCookie)
                 if (!eqStateInitialized) {
@@ -150,8 +161,6 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-        loadHome(null)
-        loadHomeCategoryShelves()
         observeCurrentTrackForEffects()
     }
 

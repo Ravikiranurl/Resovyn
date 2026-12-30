@@ -17,9 +17,8 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 /**
- * Resolves full-length, non-snipped audio streams from SoundCloud's public API v2.
- * Covers anime OSTs, AMVs, phonk, remixes, covers, and indie tracks that aren't in JioSaavn
- * and fail on YouTube without a BotGuard PoToken.
+ * Emergency fallback resolving full-length, non-snipped audio streams from SoundCloud's public API v2
+ * if all YouTube InnerTube clients fail for a specific track.
  */
 class SoundCloudClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -129,7 +128,9 @@ class SoundCloudClient(
                     targetDurMs = durationMs,
                     candTitleNorm = normalize(trTitle),
                     candArtistNorm = normalize(trUser),
-                    candDurMs = trDur
+                    candDurMs = trDur,
+                    rawTargetTitle = cleanTitle,
+                    rawCandTitle = trTitle
                 )
                 if (score >= 25) track to score else null
             }.sortedByDescending { it.second }
@@ -265,7 +266,9 @@ class SoundCloudClient(
         targetDurMs: Long,
         candTitleNorm: String,
         candArtistNorm: String,
-        candDurMs: Long
+        candDurMs: Long,
+        rawTargetTitle: String = "",
+        rawCandTitle: String = ""
     ): Int {
         var score = 0
         when {
@@ -293,6 +296,16 @@ class SoundCloudClient(
                 diffSec > 180L -> score -= 12
             }
         }
+        // Penalize foreign-language/cover reuploads when the requested title doesn't ask for one
+        val targetLower = rawTargetTitle.lowercase()
+        val candLower = rawCandTitle.lowercase()
+        val coverMarkers = listOf(
+            "cover", "rus ", "russian", "на русском", "español", "spanish",
+            "cover fr", "french", "english ver", "eng ver", "fandub", "歌ってみた"
+        )
+        if (coverMarkers.any { candLower.contains(it) && !targetLower.contains(it) }) {
+            score -= 50
+        }
         return score
     }
 
@@ -309,8 +322,9 @@ class SoundCloudClient(
 
     private fun cleanArtistName(raw: String): String {
         val candidate = raw.split(",", "&", "•", "·", "feat.", "ft.").firstOrNull()?.trim().orEmpty()
+        val exactNoise = setOf("single", "album", "ep", "song", "video")
         val noise = listOf("amv", "edits", "clips", "channel", "unknown", "various", "official", "vevo", "records", "topics", "music")
-        return if (noise.any { candidate.contains(it, ignoreCase = true) }) "" else candidate
+        return if (candidate.lowercase() in exactNoise || noise.any { candidate.contains(it, ignoreCase = true) }) "" else candidate
     }
 
     private fun normalize(s: String): String = s
