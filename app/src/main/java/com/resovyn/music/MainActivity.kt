@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        enableMaxRefreshRate()
 
         setContent {
             val vm: ResovynViewModel = viewModel()
@@ -65,6 +67,35 @@ class MainActivity : ComponentActivity() {
             ) {
                 ResovynMainScreen(viewModel = vm)
             }
+        }
+    }
+
+    /**
+     * Requests the display's highest native refresh rate (up to 120/144/165Hz) at full resolution
+     * so spring physics and water-drop ripples run at peak smoothness.
+     */
+    @Suppress("DEPRECATION")
+    private fun enableMaxRefreshRate() {
+        runCatching {
+            val activeDisplay: Display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display ?: windowManager.defaultDisplay
+            } else {
+                windowManager.defaultDisplay
+            }
+            val currentMode = activeDisplay.mode
+            val bestMode = activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
+                ?: return
+
+            val lp = window.attributes
+            lp.preferredDisplayModeId = bestMode.modeId
+            lp.preferredRefreshRate = bestMode.refreshRate
+            window.attributes = lp
         }
     }
 }

@@ -70,6 +70,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -125,19 +127,62 @@ fun EqualizerBars(
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
-    // Lightweight static-height bars (zero continuous GPU animation overhead)
-    val heights = if (isPlaying) listOf(0.55f, 1.0f, 0.7f) else listOf(0.35f, 0.6f, 0.35f)
+    if (!isPlaying) {
+        val heights = listOf(0.35f, 0.58f, 0.35f)
+        Row(
+            modifier = modifier.height(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            heights.forEach { fraction ->
+                Box(
+                    modifier = Modifier
+                        .width(2.5.dp)
+                        .height((13f * fraction).dp)
+                        .clip(CircleShape)
+                        .background(color)
+                )
+            }
+        }
+        return
+    }
+
+    // GPU-only dancing wave bars (zero layout pass or recomposition per frame)
+    val transition = rememberInfiniteTransition(label = "eqWave")
+    val bar1 = transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
+        label = "eq1"
+    )
+    val bar2 = transition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 0.22f,
+        animationSpec = infiniteRepeatable(tween(340, easing = LinearEasing), RepeatMode.Reverse),
+        label = "eq2"
+    )
+    val bar3 = transition.animateFloat(
+        initialValue = 0.40f,
+        targetValue = 0.96f,
+        animationSpec = infiniteRepeatable(tween(490, easing = LinearEasing), RepeatMode.Reverse),
+        label = "eq3"
+    )
+    val anims = listOf(bar1, bar2, bar3)
     Row(
         modifier = modifier.height(14.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        heights.forEach { fraction ->
+        anims.forEach { anim ->
             Box(
                 modifier = Modifier
-                    .width(2.5.dp)
-                    .height((13f * fraction).dp)
-                    .clip(RoundedCornerShape(1.5.dp))
+                    .width(2.6.dp)
+                    .height(13.dp)
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        scaleY = anim.value
+                    }
+                    .clip(CircleShape)
                     .background(color)
             )
         }

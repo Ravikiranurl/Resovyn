@@ -1,10 +1,17 @@
 package com.resovyn.music.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -73,6 +80,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,12 +92,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.resovyn.music.domain.PlaybackRepeatMode
 import com.resovyn.music.domain.SleepTimerOption
 import com.resovyn.music.domain.Song
@@ -144,10 +154,24 @@ fun FullPlayerOverlay(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableStateOf(PlayerPanelTab.NONE) }
-    var dragDownAccum by remember { mutableFloatStateOf(0f) }
-
-    var artDragX by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val dismissY = remember { Animatable(0f) }
+    val artDragX = remember { Animatable(0f) }
     var swipeDirection by remember { mutableIntStateOf(1) }
+
+    // Apple Music style pause/play artwork scale + subtle living breathing aura when playing
+    val artPlayScale by animateFloatAsState(
+        targetValue = if (playerState.isPlaying) 1f else 0.87f,
+        animationSpec = ResovynMotion.superBounce(),
+        label = "artPlayScale"
+    )
+    val breatheTransition = rememberInfiniteTransition(label = "artBreathe")
+    val auraPulse by breatheTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(tween(2400), RepeatMode.Reverse),
+        label = "auraPulse"
+    )
 
     var isSeeking by remember { mutableStateOf(false) }
     var seekFraction by remember { mutableFloatStateOf(0f) }
@@ -167,6 +191,16 @@ fun FullPlayerOverlay(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer {
+                val dy = dismissY.value
+                translationY = dy * 0.65f
+                val dismissScale = 1f - (dy / 1600f).coerceIn(0f, 0.08f)
+                scaleX = dismissScale
+                scaleY = dismissScale
+                val corner = (dy / 12f).coerceIn(0f, 36f).dp.toPx()
+                shape = RoundedCornerShape(corner)
+                clip = dy > 2f
+            }
             .background(
                 Brush.verticalGradient(
                     0.0f to topWash,
@@ -176,15 +210,24 @@ fun FullPlayerOverlay(
             )
             .pointerInput(activeTab) {
                 if (activeTab == PlayerPanelTab.NONE) {
+                    val vTracker = VelocityTracker()
                     detectVerticalDragGestures(
-                        onDragStart = { dragDownAccum = 0f },
-                        onVerticalDrag = { _, delta -> if (delta > 0) dragDownAccum += delta },
+                        onDragStart = { vTracker.resetTracking() },
+                        onVerticalDrag = { change, delta ->
+                            vTracker.addPosition(change.uptimeMillis, change.position)
+                            val next = (dismissY.value + delta).coerceAtLeast(0f)
+                            scope.launch { dismissY.snapTo(next) }
+                        },
                         onDragEnd = {
-                            if (dragDownAccum > 120f) {
+                            val vy = vTracker.calculateVelocity().y
+                            if (dismissY.value > 110f || vy > 700f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onDismiss()
                             }
-                            dragDownAccum = 0f
+                            scope.launch { dismissY.animateTo(0f, ResovynMotion.superBounce()) }
+                        },
+                        onDragCancel = {
+                            scope.launch { dismissY.animateTo(0f, ResovynMotion.superBounce()) }
                         }
                     )
                 }
@@ -222,18 +265,21 @@ fun FullPlayerOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onDismiss()
-                    },
-                    modifier = Modifier.size(40.dp)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(extra.surfaceElevated.copy(alpha = 0.7f))
+                        .waterDropBounce(pressedScale = 0.84f, rippleColor = extra.accent) {
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
                         "Minimize",
                         tint = cs.onBackground,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
 
@@ -265,18 +311,21 @@ fun FullPlayerOverlay(
                     )
                 }
 
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onMoreOptions()
-                    },
-                    modifier = Modifier.size(40.dp)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(extra.surfaceElevated.copy(alpha = 0.7f))
+                        .waterDropBounce(pressedScale = 0.84f, rippleColor = extra.accent) {
+                            onMoreOptions()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Rounded.MoreHoriz,
                         "More options",
                         tint = cs.onBackground,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -296,33 +345,65 @@ fun FullPlayerOverlay(
                             .weight(if (isTabletWide && activeTab != PlayerPanelTab.NONE) 0.44f else 1f)
                             .fillMaxHeight()
                             .pointerInput(song.id) {
+                                val vTracker = VelocityTracker()
                                 detectHorizontalDragGestures(
-                                    onHorizontalDrag = { _, delta -> artDragX += delta },
+                                    onDragStart = { vTracker.resetTracking() },
+                                    onHorizontalDrag = { change, delta ->
+                                        change.consume()
+                                        vTracker.addPosition(change.uptimeMillis, change.position)
+                                        scope.launch { artDragX.snapTo(artDragX.value + delta) }
+                                    },
                                     onDragEnd = {
+                                        val vx = vTracker.calculateVelocity().x
+                                        val dx = artDragX.value
                                         when {
-                                            artDragX < -95f -> {
+                                            dx < -80f || vx < -550f -> {
                                                 swipeDirection = 1
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSkipNext()
                                             }
-                                            artDragX > 95f -> {
+                                            dx > 80f || vx > 550f -> {
                                                 swipeDirection = -1
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSkipPrevious()
                                             }
                                         }
-                                        artDragX = 0f
+                                        scope.launch { artDragX.animateTo(0f, ResovynMotion.superBounce()) }
                                     },
-                                    onDragCancel = { artDragX = 0f }
+                                    onDragCancel = {
+                                        scope.launch { artDragX.animateTo(0f, ResovynMotion.superBounce()) }
+                                    }
                                 )
                             },
                         contentAlignment = Alignment.Center
                     ) {
+                        // Subtle living liquid aura ring pulsing gently behind playing artwork
+                        if (playerState.isPlaying) {
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = if (isTabletWide) 400.dp else 360.dp)
+                                    .fillMaxWidth(0.90f)
+                                    .aspectRatio(1f)
+                                    .graphicsLayer {
+                                        val s = auraPulse * artPlayScale
+                                        scaleX = s
+                                        scaleY = s
+                                        alpha = 0.22f * (1.12f - auraPulse).coerceIn(0f, 1f) * 6f
+                                    }
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .background(extra.accent)
+                            )
+                        }
+
                         AnimatedContent(
                             targetState = song,
                             transitionSpec = {
-                                (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 2 * swipeDirection } + fadeIn(tween(180))) togetherWith
-                                    (slideOutHorizontally(tween(170)) { -it / 2 * swipeDirection } + fadeOut(tween(130)))
+                                (slideInHorizontally(ResovynMotion.offsetSpring()) { it / 2 * swipeDirection } +
+                                    scaleIn(ResovynMotion.liquidSpring(), initialScale = 0.86f) +
+                                    fadeIn(tween(180))) togetherWith
+                                    (slideOutHorizontally(ResovynMotion.offsetSpring()) { -it / 2 * swipeDirection } +
+                                        scaleOut(ResovynMotion.gentleSpring(), targetScale = 0.86f) +
+                                        fadeOut(tween(130)))
                             },
                             label = "swipeCover"
                         ) { target ->
@@ -334,10 +415,16 @@ fun FullPlayerOverlay(
                                     .fillMaxWidth(0.96f)
                                     .aspectRatio(1f)
                                     .graphicsLayer {
-                                        translationX = artDragX * 0.55f
-                                        alpha = 1f - (abs(artDragX) / 560f).coerceIn(0f, 0.35f)
+                                        val dx = artDragX.value
+                                        translationX = dx * 0.65f
+                                        translationY = abs(dx) * 0.08f
+                                        rotationZ = (dx * 0.025f).coerceIn(-9f, 9f)
+                                        val dragScale = 1f - (abs(dx) / 1400f).coerceIn(0f, 0.08f)
+                                        scaleX = artPlayScale * dragScale
+                                        scaleY = artPlayScale * dragScale
+                                        alpha = 1f - (abs(dx) / 620f).coerceIn(0f, 0.35f)
                                     },
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 iconSize = 72.dp
                             )
                         }
@@ -354,7 +441,8 @@ fun FullPlayerOverlay(
                         AnimatedContent(
                             targetState = activeTab,
                             transitionSpec = {
-                                fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120))
+                                (scaleIn(ResovynMotion.liquidSpring(), initialScale = 0.94f) + fadeIn(tween(180))) togetherWith
+                                    (scaleOut(ResovynMotion.gentleSpring(), targetScale = 0.96f) + fadeOut(tween(120)))
                             },
                             label = "playerTab"
                         ) { tab ->
@@ -482,12 +570,16 @@ fun FullPlayerOverlay(
                         )
                     }
                 }
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onToggleLike()
-                    },
-                    modifier = Modifier.size(44.dp)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .waterDropBounce(pressedScale = 0.82f, rippleColor = extra.accent, haptic = false) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleLike()
+                        }
+                        .waterDropBurst(triggerKey = isLiked, ringColor = extra.accent, popScale = 1.28f, maxScale = 1.85f),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
@@ -549,18 +641,21 @@ fun FullPlayerOverlay(
 
             Spacer(Modifier.height(16.dp))
 
-            // Iconic Balanced Transport Row
+            // Iconic Balanced Transport Row (165Hz elastic bounce + water-drop ripples)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleShuffle()
-                    },
-                    modifier = Modifier.size(44.dp)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .waterDropBounce(pressedScale = 0.84f, rippleColor = extra.accent) {
+                            onToggleShuffle()
+                        }
+                        .waterDropBurst(triggerKey = playerState.shuffleEnabled, ringColor = extra.accent, popScale = 1.2f),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Rounded.Shuffle, "Shuffle",
@@ -568,23 +663,30 @@ fun FullPlayerOverlay(
                         modifier = Modifier.size(23.dp)
                     )
                 }
-                IconButton(
-                    onClick = {
-                        swipeDirection = -1
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSkipPrevious()
-                    },
-                    modifier = Modifier.size(56.dp)
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .waterDropBounce(pressedScale = 0.84f, rippleColor = cs.onBackground) {
+                            swipeDirection = -1
+                            onSkipPrevious()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Rounded.SkipPrevious, "Previous", tint = cs.onBackground, modifier = Modifier.size(42.dp))
                 }
                 Box(
                     modifier = Modifier
                         .size(72.dp)
+                        .waterDropBurst(
+                            triggerKey = playerState.isPlaying,
+                            ringColor = extra.accent,
+                            popScale = 1.12f,
+                            maxScale = 1.55f
+                        )
                         .clip(CircleShape)
                         .background(cs.onBackground)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        .waterDropBounce(pressedScale = 0.86f, rippleColor = extra.accent) {
                             onTogglePlayPause()
                         },
                     contentAlignment = Alignment.Center
@@ -592,30 +694,44 @@ fun FullPlayerOverlay(
                     if (playerState.isBuffering && !playerState.isPlaying) {
                         CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.6.dp, color = cs.background)
                     } else {
-                        Icon(
-                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                            tint = cs.background,
-                            modifier = Modifier.size(38.dp)
-                        )
+                        AnimatedContent(
+                            targetState = playerState.isPlaying,
+                            transitionSpec = {
+                                (scaleIn(ResovynMotion.bounceSpring(), initialScale = 0.55f) + fadeIn(tween(110))) togetherWith
+                                    (scaleOut(tween(80), targetScale = 0.55f) + fadeOut(tween(80)))
+                            },
+                            label = "mainPlayIconMorph"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playing) "Pause" else "Play",
+                                tint = cs.background,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
                     }
                 }
-                IconButton(
-                    onClick = {
-                        swipeDirection = 1
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSkipNext()
-                    },
-                    modifier = Modifier.size(56.dp)
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .waterDropBounce(pressedScale = 0.84f, rippleColor = cs.onBackground) {
+                            swipeDirection = 1
+                            onSkipNext()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Rounded.SkipNext, "Next", tint = cs.onBackground, modifier = Modifier.size(42.dp))
                 }
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onCycleRepeat()
-                    },
-                    modifier = Modifier.size(44.dp)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .waterDropBounce(pressedScale = 0.84f, rippleColor = extra.accent) {
+                            onCycleRepeat()
+                        }
+                        .waterDropBurst(triggerKey = playerState.repeatMode, ringColor = extra.accent, popScale = 1.2f),
+                    contentAlignment = Alignment.Center
                 ) {
                     val icon = if (playerState.repeatMode == PlaybackRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
                     Icon(
@@ -687,15 +803,27 @@ private fun PlayerActionButton(
     val cs = MaterialTheme.colorScheme
     val tint = if (selected) extra.accent else extra.textMuted
 
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.14f else 1f,
+        animationSpec = ResovynMotion.bounceSpring(),
+        label = "playerActionScale"
+    )
+
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .clip(CircleShape)
+            .background(if (selected) extra.accent.copy(alpha = 0.16f) else extra.surfaceElevated.copy(alpha = 0.45f))
+            .waterDropBounce(pressedScale = 0.88f, rippleColor = extra.accent, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Box {
+        Box(
+            modifier = Modifier.graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
+            }
+        ) {
             Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp))
             if (badgeDot) {
                 Box(

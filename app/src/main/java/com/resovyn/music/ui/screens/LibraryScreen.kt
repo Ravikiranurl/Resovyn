@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -64,6 +65,7 @@ import com.resovyn.music.ui.components.ArtworkImage
 import com.resovyn.music.ui.components.EmptyStateView
 import com.resovyn.music.ui.components.SectionHeader
 import com.resovyn.music.ui.components.SongRow
+import com.resovyn.music.ui.components.waterDropBounce
 import com.resovyn.music.ui.theme.LocalResovynColors
 
 private enum class LibraryTab(val label: String) {
@@ -169,13 +171,19 @@ fun LibraryScreen(
                     )
                 }
 
-                TextButton(onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCreatePlaylist()
-                }) {
-                    Icon(Icons.Rounded.Add, null, tint = extra.accent, modifier = Modifier.size(19.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(extra.accent.copy(alpha = 0.16f))
+                        .waterDropBounce(pressedScale = 0.90f, rippleColor = extra.accent) {
+                            onCreatePlaylist()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Add, null, tint = extra.accent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("New", color = extra.accent, fontWeight = FontWeight.SemiBold)
+                    Text("New", color = extra.accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
                 }
             }
         }

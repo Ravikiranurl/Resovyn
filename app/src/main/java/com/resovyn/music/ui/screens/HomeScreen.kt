@@ -1,5 +1,6 @@
 package com.resovyn.music.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,9 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,6 +64,8 @@ import com.resovyn.music.ui.components.ArtworkImage
 import com.resovyn.music.ui.components.EqualizerBars
 import com.resovyn.music.ui.components.ErrorStateView
 import com.resovyn.music.ui.components.LoadingShimmerCards
+import com.resovyn.music.ui.components.ResovynMotion
+import com.resovyn.music.ui.components.waterDropBounce
 import com.resovyn.music.ui.theme.LocalResovynColors
 
 /**
@@ -175,46 +181,70 @@ fun HomeScreen(
                         )
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenEqualizer()
-                        }) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(extra.surfaceElevated)
+                                .border(0.7.dp, extra.hairline.copy(alpha = 0.7f), CircleShape)
+                                .waterDropBounce(pressedScale = 0.86f, rippleColor = extra.accent) {
+                                    onOpenEqualizer()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Equalizer,
                                 contentDescription = "Equalizer",
                                 tint = cs.onBackground,
-                                modifier = Modifier.size(23.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        IconButton(onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onQuickSearchClick()
-                        }) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(extra.surfaceElevated)
+                                .border(0.7.dp, extra.hairline.copy(alpha = 0.7f), CircleShape)
+                                .waterDropBounce(pressedScale = 0.86f, rippleColor = extra.accent) {
+                                    onQuickSearchClick()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = "Search",
                                 tint = cs.onBackground,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        IconButton(onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onAccountClick()
-                        }) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(extra.surfaceElevated)
+                                .border(0.7.dp, extra.hairline.copy(alpha = 0.7f), CircleShape)
+                                .waterDropBounce(pressedScale = 0.86f, rippleColor = extra.accent) {
+                                    onAccountClick()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
                             if (isSignedIn && !accountAvatarUrl.isNullOrBlank()) {
                                 AsyncImage(
                                     model = accountAvatarUrl,
                                     contentDescription = "Account",
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(28.dp).clip(CircleShape)
+                                    modifier = Modifier.size(34.dp).clip(CircleShape)
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.AccountCircle,
                                     contentDescription = "Google Account",
                                     tint = if (isSignedIn) extra.accent else extra.textMuted,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -374,15 +404,13 @@ fun HomeScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(listenAgainSongs, key = { "la_${it.id}" }) { song ->
-                                            val idx = listenAgainSongs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                                        itemsIndexed(listenAgainSongs, key = { _, it -> "la_${it.id}" }) { idx, song ->
                                             HomeSquareSongCard(
                                                 song = song,
                                                 isCurrent = song.id == currentSongId,
                                                 isPlaying = isPlaying,
                                                 size = cardSize,
                                                 onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     onPlayQueue(listenAgainSongs, idx, "Listen again")
                                                 }
                                             )
@@ -434,7 +462,10 @@ fun HomeScreen(
                                             onPlayQueue(quickPickSongs, 0, "Quick picks")
                                         }
                                     )
+                                    val quickRowState = rememberLazyListState()
                                     LazyRow(
+                                        state = quickRowState,
+                                        flingBehavior = rememberSnapFlingBehavior(lazyListState = quickRowState),
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
@@ -523,19 +554,30 @@ private fun HomeCategoryChip(
 ) {
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
+    val bg by animateColorAsState(
+        targetValue = if (selected) cs.onBackground else extra.surfaceElevated,
+        animationSpec = ResovynMotion.gentleSpring(),
+        label = "chipBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) cs.background else cs.onBackground,
+        animationSpec = ResovynMotion.gentleSpring(),
+        label = "chipFg"
+    )
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) cs.onBackground else extra.surfaceElevated)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(0.7.dp, if (selected) Color.Transparent else extra.hairline.copy(alpha = 0.65f), CircleShape)
+            .waterDropBounce(pressedScale = 0.90f, rippleColor = extra.accent, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             ),
-            color = if (selected) cs.background else cs.onBackground,
+            color = fg,
             maxLines = 1
         )
     }
@@ -580,7 +622,7 @@ private fun HomeShelfHeaderRow(
                 modifier = Modifier
                     .clip(CircleShape)
                     .border(0.9.dp, extra.hairline, CircleShape)
-                    .clickable(onClick = onPlayAll)
+                    .waterDropBounce(pressedScale = 0.91f, rippleColor = extra.accent, onClick = onPlayAll)
                     .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 Text(
@@ -720,7 +762,7 @@ private fun HomeSquareSongCard(
     Column(
         modifier = Modifier
             .width(size)
-            .clickable(onClick = onClick)
+            .waterDropBounce(pressedScale = 0.92f, rippleColor = extra.accent, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
@@ -731,14 +773,14 @@ private fun HomeSquareSongCard(
                 url = song.thumbnailUrl,
                 contentDescription = song.title,
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(16.dp),
                 iconSize = 32.dp
             )
             if (isCurrent) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(Color.Black.copy(alpha = 0.52f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -775,7 +817,7 @@ private fun HomeAlbumCard(
     Column(
         modifier = Modifier
             .width(size)
-            .clickable(onClick = onClick)
+            .waterDropBounce(pressedScale = 0.92f, rippleColor = extra.accent, onClick = onClick)
     ) {
         ArtworkImage(
             url = item.thumbnailUrl,
@@ -783,7 +825,7 @@ private fun HomeAlbumCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(16.dp),
             iconSize = 32.dp
         )
         Spacer(Modifier.height(7.dp))

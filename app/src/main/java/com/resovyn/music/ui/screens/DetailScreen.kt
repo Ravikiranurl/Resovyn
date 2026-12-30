@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +58,7 @@ import com.resovyn.music.ui.components.EmptyStateView
 import com.resovyn.music.ui.components.ErrorStateView
 import com.resovyn.music.ui.components.SectionHeader
 import com.resovyn.music.ui.components.SongRow
+import com.resovyn.music.ui.components.waterDropBounce
 import com.resovyn.music.ui.theme.LocalResovynColors
 
 @Composable
@@ -209,35 +211,39 @@ fun DetailScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Button(
-                                        onClick = { onPlayAll(data.songs, 0, data.title, false) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = extra.accent,
-                                            contentColor = cs.onPrimary
-                                        ),
+                                    Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp)
+                                            .clip(CircleShape)
+                                            .background(extra.accent)
+                                            .waterDropBounce(pressedScale = 0.93f, rippleColor = cs.onPrimary) {
+                                                onPlayAll(data.songs, 0, data.title, false)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(22.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Play", fontWeight = FontWeight.SemiBold)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = cs.onPrimary, modifier = Modifier.size(22.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Play", color = cs.onPrimary, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
-                                    Button(
-                                        onClick = { onPlayAll(data.songs, 0, data.title, true) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = extra.surfaceElevated,
-                                            contentColor = cs.onBackground
-                                        ),
+                                    Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp)
+                                            .clip(CircleShape)
+                                            .background(extra.surfaceElevated)
+                                            .waterDropBounce(pressedScale = 0.93f, rippleColor = extra.accent) {
+                                                onPlayAll(data.songs, 0, data.title, true)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Shuffle", fontWeight = FontWeight.SemiBold)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Rounded.Shuffle, null, tint = cs.onBackground, modifier = Modifier.size(20.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Shuffle", color = cs.onBackground, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 }
                             }

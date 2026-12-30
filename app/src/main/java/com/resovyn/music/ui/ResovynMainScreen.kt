@@ -3,14 +3,21 @@ package com.resovyn.music.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -52,12 +60,15 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -72,7 +83,10 @@ import com.resovyn.music.ui.components.FeedbackBottomSheet
 import com.resovyn.music.ui.components.FloatingMiniPlayer
 import com.resovyn.music.ui.components.FullPlayerOverlay
 import com.resovyn.music.ui.components.PlaylistPickerSheet
+import com.resovyn.music.ui.components.ResovynMotion
 import com.resovyn.music.ui.components.SongOptionsSheet
+import com.resovyn.music.ui.components.waterDropBounce
+import com.resovyn.music.ui.components.waterDropBurst
 import com.resovyn.music.ui.screens.DetailScreen
 import com.resovyn.music.ui.screens.HomeScreen
 import com.resovyn.music.ui.screens.LibraryScreen
@@ -115,6 +129,8 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
+    var searchFocusTrigger by remember { mutableIntStateOf(0) }
+    var lastSearchTapMs by remember { mutableLongStateOf(0L) }
     var showingDetail by remember { mutableStateOf(false) }
     var showingLogin by remember { mutableStateOf(false) }
     var showEqSheet by remember { mutableStateOf(false) }
@@ -152,6 +168,23 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
         viewModel.openRemoteDetail(id, type)
     }
 
+    val handleTabSelect: (MainTab) -> Unit = { tab ->
+        if (tab == MainTab.SEARCH) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val isDoubleTap = (now - lastSearchTapMs) in 1L..420L
+            lastSearchTapMs = now
+            activeTab = MainTab.SEARCH
+            showingDetail = false
+            if (isDoubleTap) {
+                searchFocusTrigger++
+            }
+        } else {
+            lastSearchTapMs = 0L
+            activeTab = tab
+            showingDetail = false
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -160,14 +193,11 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
         val isTablet = maxWidth >= 600.dp
 
         Row(modifier = Modifier.fillMaxSize()) {
-            // Adaptive Navigation Rail on Android Tablets, Foldables & Landscape
+            // Adaptive Floating Capsule Navigation Rail on Tablets, Foldables & Landscape
             if (isTablet) {
                 CrispNavRail(
                     activeTab = activeTab,
-                    onSelectTab = { tab ->
-                        activeTab = tab
-                        showingDetail = false
-                    }
+                    onSelectTab = handleTabSelect
                 )
             }
 
@@ -180,9 +210,9 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                         hostState = snackbarHostState,
                         modifier = Modifier.padding(
                             bottom = if (playerState.currentSong != null) {
-                                if (isTablet) 76.dp else 136.dp
+                                if (isTablet) 86.dp else 160.dp
                             } else {
-                                if (isTablet) 16.dp else 68.dp
+                                if (isTablet) 24.dp else 88.dp
                             }
                         )
                     )
@@ -191,8 +221,9 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.background)
-                            .then(if (isTablet) Modifier.navigationBarsPadding() else Modifier)
+                            .background(androidx.compose.ui.graphics.Color.Transparent)
+                            .then(if (isTablet) Modifier.navigationBarsPadding() else Modifier),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         FloatingMiniPlayer(
                             playerState = playerState,
@@ -204,10 +235,7 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                         if (!isTablet) {
                             CrispBottomBar(
                                 activeTab = activeTab,
-                                onSelectTab = { tab ->
-                                    activeTab = tab
-                                    showingDetail = false
-                                }
+                                onSelectTab = handleTabSelect
                             )
                         }
                     }
@@ -224,9 +252,26 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                     AnimatedContent(
                         targetState = if (showingDetail) null else activeTab,
                         transitionSpec = {
-                            fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(110))
+                            val fromIdx = initialState?.ordinal ?: -1
+                            val toIdx = targetState?.ordinal ?: -1
+                            val forward = toIdx >= fromIdx
+                            val isDetailTransition = initialState == null || targetState == null
+                            if (isDetailTransition) {
+                                (scaleIn(ResovynMotion.gentleSpring(), initialScale = 0.96f) +
+                                    fadeIn(tween(180))) togetherWith
+                                    (scaleOut(ResovynMotion.gentleSpring(), targetScale = 1.03f) +
+                                        fadeOut(tween(120)))
+                            } else {
+                                (slideInHorizontally(ResovynMotion.offsetSpring()) { w ->
+                                    if (forward) w / 6 else -w / 6
+                                } + scaleIn(ResovynMotion.gentleSpring(), initialScale = 0.97f) +
+                                    fadeIn(tween(180))) togetherWith
+                                    (slideOutHorizontally(ResovynMotion.offsetSpring()) { w ->
+                                        if (forward) -w / 8 else w / 8
+                                    } + fadeOut(tween(120)))
+                            }
                         },
-                        label = "tabFade"
+                        label = "tabLiquidTransition"
                     ) { tab ->
                         if (tab == null) {
                             DetailScreen(
@@ -294,6 +339,7 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                                     isPlaying = playerState.isPlaying,
                                     downloadedIds = downloadedIds,
                                     bottomPadding = contentBottomPadding,
+                                    focusKeyboardTrigger = searchFocusTrigger,
                                     onQueryChange = viewModel::onSearchQueryChange,
                                     onSearch = { q -> viewModel.executeSearch(q) },
                                     onFilterSelect = viewModel::onSearchFilterSelect,
@@ -370,11 +416,15 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
             }
         }
 
-        // Full-screen Now Playing Overlay (adaptive single/dual pane for phone & tablet)
+        // Full-screen Now Playing Overlay (fluid 165Hz spring slide + subtle depth scale)
         AnimatedVisibility(
             visible = playerExpanded && playerState.currentSong != null,
-            enter = slideInVertically(tween(320), initialOffsetY = { it }) + fadeIn(tween(200)),
-            exit = slideOutVertically(tween(260), targetOffsetY = { it }) + fadeOut(tween(160))
+            enter = slideInVertically(ResovynMotion.liquidSpring(), initialOffsetY = { it }) +
+                scaleIn(ResovynMotion.gentleSpring(), initialScale = 0.95f) +
+                fadeIn(tween(180)),
+            exit = slideOutVertically(ResovynMotion.gentleSpring(), targetOffsetY = { it }) +
+                scaleOut(ResovynMotion.gentleSpring(), targetScale = 0.96f) +
+                fadeOut(tween(140))
         ) {
             val currentSong = playerState.currentSong
             FullPlayerOverlay(
@@ -413,11 +463,11 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
             )
         }
 
-        // Clean full-screen Google Login WebView Overlay (no cluttered top bar or Done button)
+        // Clean full-screen Google Login WebView Overlay (fluid spring slide)
         AnimatedVisibility(
             visible = showingLogin,
-            enter = slideInVertically(tween(280), initialOffsetY = { it }) + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(240), targetOffsetY = { it }) + fadeOut(tween(160))
+            enter = slideInVertically(ResovynMotion.liquidSpring(), initialOffsetY = { it }) + fadeIn(tween(180)),
+            exit = slideOutVertically(ResovynMotion.gentleSpring(), targetOffsetY = { it }) + fadeOut(tween(140))
         ) {
             YouTubeLoginScreen(
                 onBack = { showingLogin = false },
@@ -569,13 +619,17 @@ private fun CrispNavRail(
                 MainTab.entries.forEach { tab ->
                     val selected = activeTab == tab
                     val tint = if (selected) extra.accent else extra.textMuted
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.12f else 1f,
+                        animationSpec = ResovynMotion.bounceSpring(),
+                        label = "railIconScale"
+                    )
                     Column(
                         modifier = Modifier
                             .width(68.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (selected) extra.surfaceElevated else extra.navBarBackground)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            .waterDropBounce(pressedScale = 0.91f) {
                                 onSelectTab(tab)
                             }
                             .padding(vertical = 10.dp),
@@ -586,7 +640,17 @@ private fun CrispNavRail(
                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                             contentDescription = tab.label,
                             tint = tint,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier
+                                .size(24.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                                .waterDropBurst(
+                                    triggerKey = if (selected) tab else null,
+                                    ringColor = extra.accent,
+                                    popScale = 1.14f
+                                )
                         )
                         Text(
                             text = tab.label,
@@ -610,50 +674,106 @@ private fun CrispBottomBar(
     onSelectTab: (MainTab) -> Unit
 ) {
     val extra = LocalResovynColors.current
-    val haptic = LocalHapticFeedback.current
-    Column(
+    val tabs = MainTab.entries
+    val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+
+    // Floating circular capsule bottom navigation bar (double-tap Search opens keyboard!)
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(extra.navBarBackground)
             .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
     ) {
-        HorizontalDivider(color = extra.hairline, thickness = 0.5.dp)
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
+                .height(64.dp)
+                .clip(CircleShape)
+                .background(extra.navBarBackground.copy(alpha = 0.96f))
+                .border(0.9.dp, extra.hairline.copy(alpha = 0.85f), CircleShape)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
         ) {
-            MainTab.entries.forEach { tab ->
-                val selected = activeTab == tab
-                val tint = if (selected) extra.accent else extra.textMuted
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectTab(tab)
-                        }
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.label,
-                        tint = tint,
-                        modifier = Modifier.size(24.dp)
+            val slotWidth = maxWidth / tabs.size
+            val pillWidth = (slotWidth * 0.90f).coerceAtLeast(52.dp)
+            val indicatorOffset by animateDpAsState(
+                targetValue = slotWidth * selectedIndex + (slotWidth - pillWidth) / 2f,
+                animationSpec = ResovynMotion.liquidSpring(),
+                label = "navDropPill"
+            )
+            // Liquid mercury stretch-and-squish when gliding between tabs
+            val pillStretch = remember { androidx.compose.animation.core.Animatable(1f) }
+            LaunchedEffect(selectedIndex) {
+                pillStretch.snapTo(1.24f)
+                pillStretch.animateTo(1f, ResovynMotion.superBounce())
+            }
+
+            // Fluid water-drop circular capsule gliding behind the active tab
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(pillWidth)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        val s = pillStretch.value
+                        scaleX = s
+                        scaleY = 1f / (0.85f + 0.15f * s)
+                    }
+                    .clip(CircleShape)
+                    .background(extra.accent.copy(alpha = 0.20f))
+                    .border(0.9.dp, extra.accent.copy(alpha = 0.36f), CircleShape)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEach { tab ->
+                    val selected = activeTab == tab
+                    val tint = if (selected) extra.accent else extra.textMuted
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.12f else 1f,
+                        animationSpec = ResovynMotion.bounceSpring(),
+                        label = "navIconScale"
                     )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = tint
-                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .waterDropBounce(pressedScale = 0.88f, rippleColor = extra.accent) {
+                                onSelectTab(tab)
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = if (tab == MainTab.SEARCH) "Search (double-tap for keyboard)" else tab.label,
+                            tint = tint,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                                .waterDropBurst(
+                                    triggerKey = if (selected) tab else null,
+                                    ringColor = extra.accent,
+                                    popScale = 1.18f,
+                                    maxScale = 1.55f
+                                )
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = tint,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

@@ -1,7 +1,7 @@
 package com.resovyn.music.ui.components
 
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -46,14 +46,19 @@ fun ResovynSeekBar(
     var dragFraction by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
 
     val thumbRadius by animateDpAsState(
-        targetValue = if (isDragging) 8.dp else 5.5.dp,
-        animationSpec = tween(durationMillis = 120),
+        targetValue = if (isDragging) 9.5.dp else 5.5.dp,
+        animationSpec = ResovynMotion.bounceSpring(),
         label = "seekThumbRadius"
     )
     val trackHeight by animateDpAsState(
-        targetValue = if (isDragging) 5.dp else 3.5.dp,
-        animationSpec = tween(durationMillis = 120),
+        targetValue = if (isDragging) 6.dp else 3.5.dp,
+        animationSpec = ResovynMotion.liquidSpring(),
         label = "seekTrackHeight"
+    )
+    val haloScale by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = ResovynMotion.liquidSpring(),
+        label = "seekHaloScale"
     )
 
     val displayed = (if (isDragging) dragFraction else progress).coerceIn(0f, 1f)
@@ -133,11 +138,17 @@ fun ResovynSeekBar(
         }
 
         val thumbX = padX + usableW * displayed
-        if (isDragging) {
+        if (haloScale > 0.01f) {
             drawCircle(
-                color = activeColor.copy(alpha = 0.22f),
-                radius = thumbRadius.toPx() + 5.dp.toPx(),
+                color = activeColor.copy(alpha = 0.22f * haloScale),
+                radius = thumbRadius.toPx() + 8.dp.toPx() * haloScale,
                 center = Offset(thumbX, centerY)
+            )
+            drawCircle(
+                color = activeColor.copy(alpha = 0.35f * haloScale),
+                radius = thumbRadius.toPx() + 13.dp.toPx() * haloScale,
+                center = Offset(thumbX, centerY),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx())
             )
         }
         drawCircle(
@@ -171,9 +182,14 @@ fun ResovynSlider(
     var isDragging by remember { mutableStateOf(false) }
 
     val thumbRadius by animateDpAsState(
-        targetValue = if (isDragging) 8.5.dp else 6.5.dp,
-        animationSpec = tween(durationMillis = 100),
+        targetValue = if (isDragging) 9.5.dp else 6.5.dp,
+        animationSpec = ResovynMotion.bounceSpring(),
         label = "sliderThumbRadius"
+    )
+    val haloScale by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = ResovynMotion.liquidSpring(),
+        label = "sliderHaloScale"
     )
 
     fun toValue(x: Float, width: Float): Float {
@@ -258,10 +274,10 @@ fun ResovynSlider(
         }
 
         val thumbX = padX + usableW * frac
-        if (isDragging) {
+        if (haloScale > 0.01f) {
             drawCircle(
-                color = activeColor.copy(alpha = 0.22f),
-                radius = thumbRadius.toPx() + 5.dp.toPx(),
+                color = activeColor.copy(alpha = 0.22f * haloScale),
+                radius = thumbRadius.toPx() + 7.dp.toPx() * haloScale,
                 center = Offset(thumbX, centerY)
             )
         }
