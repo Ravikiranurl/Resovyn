@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,7 +37,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +77,28 @@ fun DetailScreen(
 ) {
     val extra = LocalSonoraColors.current
     val cs = MaterialTheme.colorScheme
+    var confirmDeleteTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    confirmDeleteTarget?.let { (plId, plTitle) ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteTarget = null },
+            title = { Text("Delete playlist?") },
+            text = { Text("Remove \"$plTitle\" from your library? This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteTarget = null
+                    onDeletePlaylist(plId)
+                }) {
+                    Text("Delete", color = cs.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteTarget = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -125,7 +153,7 @@ fun DetailScreen(
                                         IconButton(onClick = { onEditPlaylist(data.id, data.title, data.description.orEmpty()) }) {
                                             Icon(Icons.Rounded.Edit, "Rename playlist", tint = cs.onBackground)
                                         }
-                                        IconButton(onClick = { onDeletePlaylist(data.id) }) {
+                                        IconButton(onClick = { confirmDeleteTarget = data.id to data.title }) {
                                             Icon(Icons.Rounded.DeleteOutline, "Delete playlist", tint = cs.error)
                                         }
                                     }

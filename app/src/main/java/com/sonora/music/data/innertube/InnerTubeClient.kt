@@ -675,6 +675,38 @@ class InnerTubeClient(
         )
     }
 
+    @Volatile
+    private var ytConsecutiveFailures: Int = 0
+
+    @Volatile
+    private var ytBlockedUntilMs: Long = 0L
+
+    /**
+     * Warmly caches the next track's stream URL on IO so skipping Next plays instantly (0 ms lookup).
+     */
+    suspend fun prefetchStream(
+        videoId: String,
+        quality: AudioQuality = AudioQuality.HIGH,
+        title: String = "",
+        artist: String = "",
+        durationMs: Long = 0L
+    ) {
+        if (videoId.isBlank()) return
+        val cacheKey = "${videoId}_${quality.name}"
+        val now = System.currentTimeMillis()
+        streamCache[cacheKey]?.let { if (it.expiresAtMs > now + 120_000L) return }
+        runCatching {
+            resolveAudioStream(
+                videoId = videoId,
+                quality = quality,
+                forceRefresh = false,
+                title = title,
+                artist = artist,
+                durationMs = durationMs
+            )
+        }
+    }
+
     suspend fun resolveAudioStream(
         videoId: String,
         quality: AudioQuality = AudioQuality.HIGH,
@@ -723,18 +755,27 @@ class InnerTubeClient(
             }
         }
 
-        // Tier 2: YouTube Music InnerTube (ANDROID_VR / ANDROID / IOS — works on unblocked residential IPs)
-        if (!videoId.startsWith("saavn_")) {
+        // Tier 2: YouTube Music InnerTube (auto-skipped for 10 min if blocked/403 so SoundCloud starts fast!)
+        if (!videoId.startsWith("saavn_") && now >= ytBlockedUntilMs) {
             val vd = ensureVisitorData()
+            var gotYt = false
             for (profile in PLAYER_PROFILES) {
                 try {
                     val stream = fetchStreamWithProfile(videoId, profile, quality, vd, excludedUrls)
                     if (stream != null) {
+                        ytConsecutiveFailures = 0
+                        gotYt = true
                         streamCache[cacheKey] = stream
                         return@withContext stream
                     }
                 } catch (e: Exception) {
                     errors.add("${profile.clientName}: ${e.message}")
+                }
+            }
+            if (!gotYt) {
+                ytConsecutiveFailures++
+                if (ytConsecutiveFailures >= 2) {
+                    ytBlockedUntilMs = now + 10 * 60_000L
                 }
             }
         }
@@ -859,50 +900,6 @@ class InnerTubeClient(
                         userAgent = profile.userAgent,
                         expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L,
                         sourceLabel = "YouTube"
-                    )
-                }
-            }
-            return null
-        }
-    }
-
-    private fun fetchStreamFromPiped(
-        baseUrl: String,
-        videoId: String,
-        quality: AudioQuality,
-        excludedUrls: Set<String>
-    ): ResolvedStream? {
-        val pipedClient = httpClient.newBuilder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .build()
-        val req = Request.Builder()
-            .url("$baseUrl/streams/$videoId")
-            .header("User-Agent", WEB_USER_AGENT)
-            .build()
-        pipedClient.newCall(req).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val text = response.body?.string().orEmpty()
-            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
-            val streams = root.arr("audioStreams").orEmpty()
-            val candidates = streams.mapNotNull { el ->
-                val o = el.obj() ?: return@mapNotNull null
-                val url = o.str("url") ?: return@mapNotNull null
-                val mime = o.str("mimeType") ?: "audio/mp4"
-                val bitrate = o.int("bitrate") ?: 0
-                val size = o.long("contentLength") ?: -1L
-                if (url.isBlank() || url in excludedUrls) return@mapNotNull null
-                AudioCandidate(url = url, mimeType = mime, bitrate = bitrate, contentLength = size)
-            }
-            for (picked in orderCandidates(candidates, quality).take(2)) {
-                if (jioSaavn.verifyPlayableUrl(picked.url, WEB_USER_AGENT)) {
-                    return ResolvedStream(
-                        url = picked.url,
-                        mimeType = picked.mimeType.substringBefore(";"),
-                        bitrate = picked.bitrate,
-                        contentLength = picked.contentLength,
-                        userAgent = WEB_USER_AGENT,
-                        expiresAtMs = System.currentTimeMillis() + 3_600_000L
                     )
                 }
             }
@@ -1155,12 +1152,6 @@ class InnerTubeClient(
     companion object {
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
-
-        private val PIPED_INSTANCES = listOf(
-            "https://pipedapi.kavin.rocks",
-            "https://pipedapi.adminforge.de",
-            "https://pipedapi.leptons.xyz"
-        )
 
         private val PLAYER_PROFILES = listOf(
             ClientProfile(

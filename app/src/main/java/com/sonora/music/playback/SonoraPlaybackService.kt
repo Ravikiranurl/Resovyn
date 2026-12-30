@@ -74,10 +74,8 @@ class SonoraPlaybackService : MediaSessionService() {
         super.onCreate()
         val app = application as SonoraApp
 
-        val okHttp = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
+        val okHttp = app.sharedHttpClient.newBuilder()
             .readTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
             .build()
 
         val httpFactory = OkHttpDataSource.Factory(okHttp)
@@ -140,13 +138,13 @@ class SonoraPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        // Tuned LoadControl for ultra-fast playback startup (~700ms buffer start)
+        // Tuned LoadControl for near-instant playback startup (~350ms initial buffer)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ 15_000,
                 /* maxBufferMs = */ 45_000,
-                /* bufferForPlaybackMs = */ 700,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_500
+                /* bufferForPlaybackMs = */ 350,
+                /* bufferForPlaybackAfterRebufferMs = */ 900
             )
             .build()
 

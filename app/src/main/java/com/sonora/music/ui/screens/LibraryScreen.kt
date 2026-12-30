@@ -3,6 +3,7 @@ package com.sonora.music.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -100,6 +101,10 @@ fun LibraryScreen(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableStateOf(LibraryTab.OVERVIEW) }
+
+    BackHandler(enabled = activeTab != LibraryTab.OVERVIEW) {
+        activeTab = LibraryTab.OVERVIEW
+    }
 
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO

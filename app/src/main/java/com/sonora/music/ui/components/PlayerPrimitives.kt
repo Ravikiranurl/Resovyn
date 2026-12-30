@@ -25,8 +25,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Sleek custom music seek bar replacing Material3's bulky vertical-bar Slider thumb.
- * Features a slim rounded track, buffered progress bar, crisp glowing fill,
- * tap-to-seek, drag-to-seek, and smooth thumb expansion on touch.
+ * Features a slim rounded track, buffered progress bar, crisp fill, tap-to-seek,
+ * drag-to-seek, and smooth thumb expansion on touch.
  */
 @Composable
 fun SonoraSeekBar(
@@ -107,7 +107,6 @@ fun SonoraSeekBar(
         val topY = centerY - tH / 2f
         val corner = CornerRadius(tH / 2f, tH / 2f)
 
-        // Base inactive track
         drawRoundRect(
             color = trackColor,
             topLeft = Offset(padX, topY),
@@ -115,7 +114,6 @@ fun SonoraSeekBar(
             cornerRadius = corner
         )
 
-        // Buffered progress track
         if (buffered > 0.005f) {
             drawRoundRect(
                 color = bufferedColor,
@@ -125,7 +123,6 @@ fun SonoraSeekBar(
             )
         }
 
-        // Active played fill
         if (displayed > 0.002f) {
             drawRoundRect(
                 color = activeColor,
@@ -135,11 +132,135 @@ fun SonoraSeekBar(
             )
         }
 
-        // Crisp circular thumb
         val thumbX = padX + usableW * displayed
         if (isDragging) {
             drawCircle(
-                color = activeColor.copy(alpha = 0.24f),
+                color = activeColor.copy(alpha = 0.22f),
+                radius = thumbRadius.toPx() + 5.dp.toPx(),
+                center = Offset(thumbX, centerY)
+            )
+        }
+        drawCircle(
+            color = thumbColor,
+            radius = thumbRadius.toPx(),
+            center = Offset(thumbX, centerY)
+        )
+    }
+}
+
+/**
+ * Sleek custom slider matching SonoraSeekBar for Equalizer bands & Bass Boost.
+ * Supports optional center-origin fill (for bipolar -dB .. +dB EQ bands).
+ */
+@Composable
+fun SonoraSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    enabled: Boolean = true,
+    centerOrigin: Boolean = false,
+    activeColor: Color = Color.White,
+    trackColor: Color = Color(0xFF2C2C36),
+    thumbColor: Color = Color.White,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
+    val frac = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    var isDragging by remember { mutableStateOf(false) }
+
+    val thumbRadius by animateDpAsState(
+        targetValue = if (isDragging) 8.5.dp else 6.5.dp,
+        animationSpec = tween(durationMillis = 100),
+        label = "sliderThumbRadius"
+    )
+
+    fun toValue(x: Float, width: Float): Float {
+        val f = (x / width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        return valueRange.start + f * span
+    }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(30.dp)
+            .pointerInput(enabled, valueRange) {
+                if (!enabled) return@pointerInput
+                detectTapGestures { offset ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onValueChange(toValue(offset.x, size.width.toFloat()))
+                    onValueChangeFinished()
+                }
+            }
+            .pointerInput(enabled, valueRange) {
+                if (!enabled) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        onValueChange(toValue(offset.x, size.width.toFloat()))
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        onValueChange(toValue(change.position.x, size.width.toFloat()))
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onValueChangeFinished()
+                    },
+                    onDragCancel = { isDragging = false }
+                )
+            }
+    ) {
+        val w = size.width
+        val h = size.height
+        val tH = 4.dp.toPx()
+        val padX = 8.dp.toPx()
+        val usableW = (w - padX * 2f).coerceAtLeast(1f)
+        val centerY = h / 2f
+        val topY = centerY - tH / 2f
+        val corner = CornerRadius(tH / 2f, tH / 2f)
+
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset(padX, topY),
+            size = Size(usableW, tH),
+            cornerRadius = corner
+        )
+
+        if (centerOrigin) {
+            val midX = padX + usableW * 0.5f
+            val valX = padX + usableW * frac
+            val leftX = minOf(midX, valX)
+            val fillW = kotlin.math.abs(valX - midX)
+            if (fillW > 1f) {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(leftX, topY),
+                    size = Size(fillW, tH),
+                    cornerRadius = corner
+                )
+            }
+            // Subtle center tick marker
+            drawCircle(
+                color = activeColor.copy(alpha = 0.45f),
+                radius = 2.dp.toPx(),
+                center = Offset(midX, centerY)
+            )
+        } else if (frac > 0.002f) {
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(padX, topY),
+                size = Size(usableW * frac, tH),
+                cornerRadius = corner
+            )
+        }
+
+        val thumbX = padX + usableW * frac
+        if (isDragging) {
+            drawCircle(
+                color = activeColor.copy(alpha = 0.22f),
                 radius = thumbRadius.toPx() + 5.dp.toPx(),
                 center = Offset(thumbX, centerY)
             )

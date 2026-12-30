@@ -9,21 +9,22 @@ A clean, AMOLED-first Android music streaming app built with **Kotlin**, **Jetpa
 ## Download & Install
 
 1. Open the **[Latest Release page](https://github.com/Ravikiranurl/Sonora/releases/latest)**.
-2. Under **Assets**, tap **`Sonora-v*-debug.apk`** to download.
-3. Open the downloaded `.apk` on your Android phone (Android 8.0+) and tap **Install**.
+2. Under **Assets**, tap **`Sonora-v*-release.apk`** to download.
+3. Open the downloaded `.apk` on your Android phone (Android 8.0+) and tap **Install**. *(If upgrading from an older debug build, uninstall it once first.)*
 
-*(Direct link for v3.2.0: [`Sonora-v3.2.0-debug.apk`](https://github.com/Ravikiranurl/Sonora/releases/download/v3.2.0/Sonora-v3.2.0-debug.apk))*
+*(Direct link for v3.3.0: [`Sonora-v3.3.0-release.apk`](https://github.com/Ravikiranurl/Sonora/releases/download/v3.3.0/Sonora-v3.3.0-release.apk))*
 
 ## Features
 
-- **Clean, Easy & 100% Opaque UI** — Minimalist Apple-Music-inspired design with neutral AMOLED, Charcoal Dark, and Light themes, crisp coral accent, border-free tonal surfaces, clean full-width docked mini-player, theme-aware full player with custom slim `SonoraSeekBar`, and straightforward drill-down Library list.
-- **Built-in 5-Band DSP Equalizer & Bass Boost** — Runs directly inside ExoPlayer's `DefaultAudioSink` PCM pipeline (no flaky OEM `audiofx` issues) with a live sound curve preview, plain-English bands (*Sub Bass*, *Bass*, *Vocals*, *Clarity*, *Treble*), presets, tap-to-zero reset, and automatic distortion protection.
+- **Clean, Easy & 100% Opaque UI** — Minimalist Apple-Music-inspired design with neutral AMOLED, Charcoal Dark, and Light themes, crisp coral accent, border-free tonal surfaces, clean full-width docked mini-player, theme-aware full player with custom slim `SonoraSeekBar` & `SonoraSlider`, and straightforward drill-down Library list with back navigation & delete confirmations.
+- **Built for Speed (R8 Release Build)** — Shared HTTP/2 connection pool across API resolution, streaming, and downloads; YouTube 403 circuit breaker (skips dead calls immediately); automatic next-track prefetch (`0 ms` skip delay); `350 ms` playback buffer start; global Coil 3 cache (120 MB disk + 25% RAM); and non-debuggable R8-minified Compose runtime.
+- **Built-in 5-Band DSP Equalizer & Bass Boost** — Runs directly inside ExoPlayer's `DefaultAudioSink` PCM pipeline (no flaky OEM `audiofx` issues) with a live sound curve preview, sleek custom sliders, plain-English bands (*Sub Bass*, *Bass*, *Vocals*, *Clarity*, *Treble*), presets, tap-to-zero reset, and distortion protection.
 - **Reliable 4-Tier Ad-Free Streaming** — Exact JioSaavn ID lookup + verified bitrate fallback (`320 → 160 → 96 kbps`), YouTube Music InnerTube (`ANDROID_VR` / `ANDROID` / `IOS`), **SoundCloud API v2** (progressive MP3 & full-length HLS AAC MP4 for anime OSTs, AMVs, phonk & remixes), and artist-aware Audius fallback — plus live source label & automatic switching.
 - **Optional Google / YouTube Music Sign-In** — Sign in inside Sonora (WebView + `SAPISIDHASH` cookies) for personalized feeds while keeping credentials strictly inside Android's `CookieManager`.
 - **Simple Home & Discovery** — Quick Play grid, Listen Now carousel, Albums row, More Tracks list, instant *All / Songs / Albums* filters, and clean Browse categories on Search.
 - **Synced Lyrics (LRCLIB)** — Real-time rolling lyrics with automatic caching in Room and tap-to-seek support.
-- **Full Background Playback (Media3)** — `MediaSessionService` foreground notification, lock-screen & Bluetooth controls, swipeable docked mini-player, theme-aware full player, queue reordering, playback speed (0.75x–2.0x), sleep timer, and Skip Silence.
-- **Offline Downloads & Local Audio** — Save tracks locally for offline playback and play MP3, FLAC, M4A files from your device via `MediaStore`.
+- **Full Background Playback & Queue Persistence (Media3)** — `MediaSessionService` foreground notification, lock-screen & Bluetooth controls, remembers your last queue/song across restarts, swipeable docked mini-player, theme-aware full player, queue reordering, playback speed (0.75x–2.0x), sleep timer, and Skip Silence.
+- **Offline Downloads (incl. HLS) & Local Audio** — Save progressive MP3/M4A *and* SoundCloud HLS AAC streams for offline listening, plus play local MP3, FLAC, and M4A files via `MediaStore`.
 - **Library & Playlists** — Liked Songs, custom playlists (create/rename/delete), downloads, On Device banner, and listening history persisted with Room + DataStore.
 
 ## Tech Stack

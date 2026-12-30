@@ -324,22 +324,18 @@ fun EqualizerControlsContent(
                             maxLines = 1
                         )
                     }
-                    Slider(
+                    SonoraSlider(
                         value = valueDb,
+                        valueRange = EqSettings.MIN_DB..EqSettings.MAX_DB,
+                        enabled = eqSettings.enabled,
+                        centerOrigin = true,
+                        activeColor = if (eqSettings.enabled) extra.accent else trackInactive,
+                        trackColor = trackInactive,
+                        thumbColor = if (eqSettings.enabled) primaryText else secondaryText,
                         onValueChange = { onBandChange(idx, it) },
                         onValueChangeFinished = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         },
-                        valueRange = EqSettings.MIN_DB..EqSettings.MAX_DB,
-                        enabled = eqSettings.enabled,
-                        colors = SliderDefaults.colors(
-                            thumbColor = if (eqSettings.enabled) primaryText else secondaryText,
-                            activeTrackColor = if (eqSettings.enabled) extra.accent else trackInactive,
-                            inactiveTrackColor = trackInactive,
-                            disabledThumbColor = secondaryText,
-                            disabledActiveTrackColor = trackInactive,
-                            disabledInactiveTrackColor = trackInactive
-                        ),
                         modifier = Modifier.weight(1f)
                     )
                     Text(
@@ -408,22 +404,18 @@ fun EqualizerControlsContent(
                     color = if (eqSettings.enabled && eqSettings.bassBoostPercent > 0) extra.accent else secondaryText
                 )
             }
-            Slider(
+            SonoraSlider(
                 value = eqSettings.bassBoostPercent.toFloat(),
+                valueRange = 0f..100f,
+                enabled = eqSettings.enabled,
+                centerOrigin = false,
+                activeColor = if (eqSettings.enabled) extra.accent else trackInactive,
+                trackColor = trackInactive,
+                thumbColor = if (eqSettings.enabled) primaryText else secondaryText,
                 onValueChange = { onBassBoostChange(it.roundToInt()) },
                 onValueChangeFinished = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 },
-                valueRange = 0f..100f,
-                enabled = eqSettings.enabled,
-                colors = SliderDefaults.colors(
-                    thumbColor = if (eqSettings.enabled) primaryText else secondaryText,
-                    activeTrackColor = if (eqSettings.enabled) extra.accent else trackInactive,
-                    inactiveTrackColor = trackInactive,
-                    disabledThumbColor = secondaryText,
-                    disabledActiveTrackColor = trackInactive,
-                    disabledInactiveTrackColor = trackInactive
-                ),
                 modifier = Modifier.fillMaxWidth()
             )
         }

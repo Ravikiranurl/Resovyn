@@ -28,6 +28,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+@Serializable
+private data class PersistedQueueState(
+    val queue: List<Song> = emptyList(),
+    val currentIndex: Int = 0,
+    val sourceLabel: String = "Up Next",
+    val positionMs: Long = 0L
+)
 
 data class PlayerUiState(
     val currentSong: Song? = null,
@@ -57,11 +69,17 @@ class MusicPlayerController(
     private var positionJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var radioJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var saveQueueJob: Job? = null
     private var pauseAfterTrack: Boolean = false
     private var lastRecordedSongId: String? = null
     private var pendingAction: (() -> Unit)? = null
     private var autoRetryCount: Int = 0
     private var lastErrorSongId: String? = null
+
+    private val queueJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val queueFile: File
+        get() = File(context.filesDir, "last_queue.json")
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -76,6 +94,8 @@ class MusicPlayerController(
                 lastErrorSongId = null
                 _state.update { it.copy(errorMessage = null) }
                 startPositionPolling()
+                prefetchNextInQueue()
+                saveQueueAsync()
                 _state.value.currentSong?.let { song ->
                     if (lastRecordedSongId != song.id) {
                         lastRecordedSongId = song.id
@@ -84,6 +104,7 @@ class MusicPlayerController(
                 }
             } else {
                 stopPositionPolling()
+                saveQueueAsync()
             }
         }
 
@@ -196,6 +217,9 @@ class MusicPlayerController(
                     mediaController = controller
                     controller.addListener(playerListener)
                     syncFromController()
+                    if (controller.mediaItemCount == 0 && pendingAction == null) {
+                        restoreQueueIfEmpty(controller)
+                    }
                     scope.launch {
                         val settings = repository.settings.first()
                         applySkipSilence(settings.skipSilence)
@@ -535,7 +559,7 @@ class MusicPlayerController(
                         )
                     }
                 }
-                delay(250L)
+                delay(500L)
             }
         }
     }
@@ -543,6 +567,73 @@ class MusicPlayerController(
     private fun stopPositionPolling() {
         positionJob?.cancel()
         positionJob = null
+    }
+
+    private fun prefetchNextInQueue() {
+        val st = _state.value
+        val nextIdx = st.currentIndex + 1
+        val nextSong = st.queue.getOrNull(nextIdx) ?: return
+        if (nextSong.isLocal) return
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            val quality = runCatching { repository.settings.first().audioQuality }.getOrDefault(AudioQuality.HIGH)
+            repository.innerTube.prefetchStream(
+                videoId = nextSong.id,
+                quality = quality,
+                title = nextSong.title,
+                artist = nextSong.displayArtist,
+                durationMs = nextSong.durationMs
+            )
+        }
+    }
+
+    private fun saveQueueAsync() {
+        val st = _state.value
+        if (st.queue.isEmpty() || st.currentIndex < 0) return
+        val snapshot = PersistedQueueState(
+            queue = st.queue.take(50),
+            currentIndex = st.currentIndex.coerceIn(0, (st.queue.size.coerceAtMost(50) - 1).coerceAtLeast(0)),
+            sourceLabel = st.queueSourceLabel,
+            positionMs = (mediaController?.currentPosition ?: st.positionMs).coerceAtLeast(0L)
+        )
+        saveQueueJob?.cancel()
+        saveQueueJob = scope.launch(Dispatchers.IO) {
+            delay(300L)
+            runCatching {
+                queueFile.writeText(queueJson.encodeToString(snapshot))
+            }
+        }
+    }
+
+    private fun restoreQueueIfEmpty(controller: MediaController) {
+        scope.launch(Dispatchers.IO) {
+            val restored = runCatching {
+                if (!queueFile.exists()) return@launch
+                queueJson.decodeFromString<PersistedQueueState>(queueFile.readText())
+            }.getOrNull() ?: return@launch
+            if (restored.queue.isEmpty()) return@launch
+            val safeIdx = restored.currentIndex.coerceIn(0, restored.queue.lastIndex)
+            val currentSong = restored.queue[safeIdx]
+            scope.launch(Dispatchers.Main.immediate) {
+                if (controller.mediaItemCount > 0 || _state.value.currentSong != null) return@launch
+                restored.queue.forEach { songLookup[it.id] = it }
+                val items = restored.queue.map { it.toMediaItem() }
+                controller.setMediaItems(items, safeIdx, restored.positionMs)
+                // Show immediately in the mini-player paused without wasting network until user taps Play
+                _state.update {
+                    it.copy(
+                        currentSong = currentSong,
+                        queue = restored.queue,
+                        queueSourceLabel = restored.sourceLabel,
+                        currentIndex = safeIdx,
+                        positionMs = restored.positionMs,
+                        durationMs = currentSong.durationMs,
+                        isPlaying = false,
+                        isBuffering = false
+                    )
+                }
+            }
+        }
     }
 
     private fun Song.toMediaItem(): MediaItem {
@@ -590,6 +681,8 @@ class MusicPlayerController(
         stopPositionPolling()
         sleepTimerJob?.cancel()
         radioJob?.cancel()
+        prefetchJob?.cancel()
+        saveQueueJob?.cancel()
         mediaController?.release()
         mediaController = null
     }

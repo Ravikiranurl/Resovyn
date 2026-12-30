@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -43,7 +44,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,6 +93,34 @@ fun SettingsScreen(
     val extra = LocalSonoraColors.current
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    var pendingClearAction by remember { mutableStateOf<String?>(null) }
+
+    pendingClearAction?.let { action ->
+        val isHistory = action == "history"
+        AlertDialog(
+            onDismissRequest = { pendingClearAction = null },
+            title = { Text(if (isHistory) "Clear listening history?" else "Clear lyrics cache?") },
+            text = {
+                Text(
+                    if (isHistory) "All recently played entries will be removed."
+                    else "Cached synced lyrics will be removed and re-fetched when needed."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingClearAction = null
+                    if (isHistory) onClearHistory() else onClearLyricsCache()
+                }) {
+                    Text("Clear", color = cs.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearAction = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -354,14 +388,14 @@ fun SettingsScreen(
                     icon = Icons.Outlined.Lyrics,
                     title = "Clear lyrics cache",
                     subtitle = "Remove saved synced lyrics",
-                    onClick = onClearLyricsCache
+                    onClick = { pendingClearAction = "lyrics" }
                 )
                 HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
                 SettingsActionRow(
                     icon = Icons.Outlined.History,
                     title = "Clear listening history",
                     subtitle = "Remove recent playback entries",
-                    onClick = onClearHistory
+                    onClick = { pendingClearAction = "history" }
                 )
             }
         }

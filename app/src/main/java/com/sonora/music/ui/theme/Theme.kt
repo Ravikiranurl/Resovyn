@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
-import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -294,7 +294,7 @@ suspend fun extractAccentColor(context: Context, imageUrl: String?): Color {
     if (imageUrl.isNullOrBlank()) return DefaultAccent
     return withContext(Dispatchers.IO) {
         runCatching {
-            val loader = ImageLoader(context)
+            val loader = SingletonImageLoader.get(context)
             val request = ImageRequest.Builder(context)
                 .data(imageUrl)
                 .size(128)

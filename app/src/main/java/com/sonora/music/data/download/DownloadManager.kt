@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -29,11 +30,12 @@ class OfflineDownloadManager(
     private val context: Context,
     private val innerTubeClient: InnerTubeClient,
     private val downloadDao: DownloadDao,
-    private val songDao: SongDao
+    private val songDao: SongDao,
+    sharedHttpClient: OkHttpClient = OkHttpClient()
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
+    private val httpClient = sharedHttpClient.newBuilder()
+        .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
@@ -58,7 +60,7 @@ class OfflineDownloadManager(
         if (existing?.state == DownloadState.DOWNLOADING || existing?.state == DownloadState.QUEUED) return
 
         _activeDownloads.update {
-            it + (song.id to DownloadInfo(song.id, DownloadState.QUEUED, 0f))
+            it + (song.id to DownloadInfo(song.id, DownloadState.DOWNLOADING, 0.02f))
         }
 
         scope.launch {
@@ -72,63 +74,34 @@ class OfflineDownloadManager(
                     artist = song.displayArtist,
                     durationMs = song.durationMs
                 )
-                if (resolved.isHls) {
-                    throw IllegalStateException("HLS stream cannot be saved offline directly")
-                }
-                val ext = if (resolved.mimeType.contains("webm")) "webm" else if (resolved.mimeType.contains("mpeg")) "mp3" else "m4a"
-                val outFile = File(downloadsDir, "${song.id}.$ext")
-                val tmpFile = File(downloadsDir, "${song.id}.tmp")
 
-                _activeDownloads.update {
-                    it + (song.id to DownloadInfo(song.id, DownloadState.DOWNLOADING, 0.02f))
-                }
-
-                val request = Request.Builder()
-                    .url(resolved.url)
-                    .header("User-Agent", resolved.userAgent)
-                    .apply { resolved.headers.forEach { (k, v) -> header(k, v) } }
-                    .build()
-
-                httpClient.newCall(request).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IllegalStateException("Download failed (${resp.code})")
-                    val body = resp.body ?: throw IllegalStateException("Empty stream body")
-                    val total = body.contentLength().takeIf { it > 0L } ?: resolved.contentLength
-                    var copied = 0L
-                    var lastEmit = 0f
-
-                    body.byteStream().use { input ->
-                        FileOutputStream(tmpFile).use { output ->
-                            val buffer = ByteArray(16 * 1024)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                copied += read
-                                if (total > 0L) {
-                                    val progress = (copied.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                                    if (progress - lastEmit >= 0.03f || progress >= 1f) {
-                                        lastEmit = progress
-                                        _activeDownloads.update {
-                                            it + (song.id to DownloadInfo(song.id, DownloadState.DOWNLOADING, progress))
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                val outFile: File = if (resolved.isHls) {
+                    downloadHlsStream(song.id, resolved.url, resolved.userAgent, resolved.headers)
+                } else {
+                    val ext = when {
+                        resolved.mimeType.contains("webm") -> "webm"
+                        resolved.mimeType.contains("mpeg") -> "mp3"
+                        else -> "m4a"
                     }
-                    if (outFile.exists()) outFile.delete()
-                    tmpFile.renameTo(outFile)
-
-                    downloadDao.insert(
-                        DownloadEntity(
-                            songId = song.id,
-                            filePath = outFile.absolutePath,
-                            sizeBytes = outFile.length()
-                        )
+                    downloadProgressiveStream(
+                        songId = song.id,
+                        url = resolved.url,
+                        userAgent = resolved.userAgent,
+                        headers = resolved.headers,
+                        expectedLength = resolved.contentLength,
+                        ext = ext
                     )
-                    _activeDownloads.update {
-                        it + (song.id to DownloadInfo(song.id, DownloadState.COMPLETED, 1f, outFile.absolutePath, outFile.length()))
-                    }
+                }
+
+                downloadDao.insert(
+                    DownloadEntity(
+                        songId = song.id,
+                        filePath = outFile.absolutePath,
+                        sizeBytes = outFile.length()
+                    )
+                )
+                _activeDownloads.update {
+                    it + (song.id to DownloadInfo(song.id, DownloadState.COMPLETED, 1f, outFile.absolutePath, outFile.length()))
                 }
             }.onFailure {
                 File(downloadsDir, "${song.id}.tmp").delete()
@@ -137,6 +110,125 @@ class OfflineDownloadManager(
                 }
             }
         }
+    }
+
+    private fun downloadProgressiveStream(
+        songId: String,
+        url: String,
+        userAgent: String,
+        headers: Map<String, String>,
+        expectedLength: Long,
+        ext: String
+    ): File {
+        val outFile = File(downloadsDir, "$songId.$ext")
+        val tmpFile = File(downloadsDir, "$songId.tmp")
+
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+
+        httpClient.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("Download failed (${resp.code})")
+            val body = resp.body ?: throw IllegalStateException("Empty stream body")
+            val total = body.contentLength().takeIf { it > 0L } ?: expectedLength
+            var copied = 0L
+            var lastEmit = 0f
+
+            body.byteStream().use { input ->
+                FileOutputStream(tmpFile).use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        copied += read
+                        if (total > 0L) {
+                            val progress = (copied.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                            if (progress - lastEmit >= 0.04f || progress >= 1f) {
+                                lastEmit = progress
+                                _activeDownloads.update {
+                                    it + (songId to DownloadInfo(songId, DownloadState.DOWNLOADING, progress))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (outFile.exists()) outFile.delete()
+        if (!tmpFile.renameTo(outFile)) throw IllegalStateException("Failed to save download")
+        return outFile
+    }
+
+    /**
+     * Downloads HLS audio playlists (e.g. SoundCloud fMP4 AAC or MPEG-TS) into a single playable offline file.
+     */
+    private fun downloadHlsStream(
+        songId: String,
+        playlistUrl: String,
+        userAgent: String,
+        headers: Map<String, String>
+    ): File {
+        val baseHttpUrl = playlistUrl.toHttpUrlOrNull()
+        val req = Request.Builder()
+            .url(playlistUrl)
+            .header("User-Agent", userAgent)
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        val m3u8 = httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("HLS playlist error (${resp.code})")
+            resp.body?.string().orEmpty()
+        }
+
+        val lines = m3u8.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val mapLine = lines.firstOrNull { it.startsWith("#EXT-X-MAP:") }
+        val initUri = mapLine?.let { Regex("URI=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+        val segmentUris = lines.filter { !it.startsWith("#") }
+        if (segmentUris.isEmpty()) throw IllegalStateException("Empty HLS playlist")
+
+        fun resolve(uri: String): String =
+            if (uri.startsWith("http://") || uri.startsWith("https://")) uri
+            else baseHttpUrl?.resolve(uri)?.toString() ?: uri
+
+        val ext = if (initUri != null) "m4a" else "ts"
+        val outFile = File(downloadsDir, "$songId.$ext")
+        val tmpFile = File(downloadsDir, "$songId.tmp")
+
+        val allParts = buildList {
+            if (initUri != null) add(resolve(initUri))
+            segmentUris.forEach { add(resolve(it)) }
+        }
+
+        FileOutputStream(tmpFile).use { output ->
+            val buffer = ByteArray(32 * 1024)
+            allParts.forEachIndexed { idx, partUrl ->
+                val partReq = Request.Builder()
+                    .url(partUrl)
+                    .header("User-Agent", userAgent)
+                    .apply { headers.forEach { (k, v) -> header(k, v) } }
+                    .build()
+                httpClient.newCall(partReq).execute().use { partResp ->
+                    if (!partResp.isSuccessful) throw IllegalStateException("Segment error (${partResp.code})")
+                    partResp.body?.byteStream()?.use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+                val progress = ((idx + 1).toFloat() / allParts.size.toFloat()).coerceIn(0f, 1f)
+                _activeDownloads.update {
+                    it + (songId to DownloadInfo(songId, DownloadState.DOWNLOADING, progress))
+                }
+            }
+        }
+
+        if (outFile.exists()) outFile.delete()
+        if (!tmpFile.renameTo(outFile)) throw IllegalStateException("Failed to finalize HLS download")
+        return outFile
     }
 
     suspend fun removeDownload(songId: String) {
@@ -149,8 +241,6 @@ class OfflineDownloadManager(
 
     suspend fun clearAllDownloads() {
         downloadsDir.listFiles()?.forEach { it.delete() }
-        val ids = mutableListOf<String>()
-        _activeDownloads.value.keys.forEach { ids.add(it) }
         _activeDownloads.value = emptyMap()
     }
 }
