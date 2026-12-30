@@ -173,8 +173,7 @@ fun SonoraMainScreen(viewModel: SonoraViewModel) {
                         onExpand = { playerExpanded = true },
                         onTogglePlayPause = { viewModel.player.togglePlayPause() },
                         onSkipNext = { viewModel.player.skipNext() },
-                        onSkipPrevious = { viewModel.player.skipPrevious() },
-                        modifier = Modifier.padding(bottom = 6.dp)
+                        onSkipPrevious = { viewModel.player.skipPrevious() }
                     )
                     CrispBottomBar(
                         activeTab = activeTab,
@@ -493,12 +492,12 @@ private fun CrispBottomBar(
             .background(extra.navBarBackground)
             .navigationBarsPadding()
     ) {
-        HorizontalDivider(color = extra.hairline, thickness = 0.7.dp)
+        HorizontalDivider(color = extra.hairline, thickness = 0.5.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
-                .padding(horizontal = 10.dp),
+                .height(60.dp)
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -508,7 +507,6 @@ private fun CrispBottomBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(CircleShape)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectTab(tab)
@@ -517,31 +515,19 @@ private fun CrispBottomBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .height(28.dp)
-                            .width(if (selected) 52.dp else 36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (selected) extra.accent.copy(alpha = 0.16f).compositeOver(extra.navBarBackground)
-                                else Color.Transparent
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
+                    Icon(
+                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                        contentDescription = tab.label,
+                        tint = tint,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = tab.label,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = if (selected) MaterialTheme.colorScheme.onBackground else extra.textMuted
+                        color = tint
                     )
                 }
             }

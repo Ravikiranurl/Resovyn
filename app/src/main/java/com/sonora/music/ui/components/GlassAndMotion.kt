@@ -63,22 +63,20 @@ fun AnimatedEntrance(
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(14.dp),
+    shape: Shape = RoundedCornerShape(12.dp),
     tint: Color = Color.Unspecified,
-    borderAlpha: Float = 0.09f,
+    borderAlpha: Float = 0f,
     fillAlpha: Float = 1f,
     elevation: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val extra = LocalSonoraColors.current
     val bg = if (tint != Color.Unspecified) tint else extra.surfaceElevated
-    val borderColor = extra.hairline
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(bg)
-            .border(width = 0.75.dp, color = borderColor, shape = shape),
+            .background(bg),
         content = content
     )
 }

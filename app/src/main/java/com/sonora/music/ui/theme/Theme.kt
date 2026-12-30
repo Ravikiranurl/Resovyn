@@ -34,16 +34,17 @@ import com.sonora.music.domain.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-val DefaultAccent = Color(0xFFA78BFA)
+/** Iconic, crisp studio coral accent — clean and unmistakable like a flagship music player. */
+val DefaultAccent = Color(0xFFFA2D48)
 
 data class SonoraExtraColors(
     val accent: Color = DefaultAccent,
-    val surfaceElevated: Color = Color(0xFF14141A),
-    val surfaceSubtle: Color = Color(0xFF0C0C10),
-    val hairline: Color = Color(0xFF23232F),
-    val textMuted: Color = Color(0xFF9696A8),
-    val miniPlayerBackground: Color = Color(0xFF14141A),
-    val navBarBackground: Color = Color(0xFF000000),
+    val surfaceElevated: Color = Color(0xFF121214),
+    val surfaceSubtle: Color = Color(0xFF0A0A0C),
+    val hairline: Color = Color(0xFF232327),
+    val textMuted: Color = Color(0xFF9898A0),
+    val miniPlayerBackground: Color = Color(0xFF141416),
+    val navBarBackground: Color = Color(0xFF08080A),
     val isAmoled: Boolean = true
 )
 
@@ -51,50 +52,50 @@ val LocalSonoraColors = staticCompositionLocalOf { SonoraExtraColors() }
 
 private fun amoledColorScheme(accent: Color): ColorScheme = darkColorScheme(
     primary = accent,
-    onPrimary = if (accent.luminance() > 0.45f) Color(0xFF0B0B0F) else Color(0xFFFFFFFF),
-    primaryContainer = accent.copy(alpha = 0.22f).compositeOver(Color(0xFF0A0A0D)),
-    onPrimaryContainer = Color(0xFFF5F3FF),
-    secondary = accent,
-    onSecondary = Color(0xFF0B0B0F),
+    onPrimary = if (accent.luminance() > 0.55f) Color(0xFF0A0A0C) else Color(0xFFFFFFFF),
+    primaryContainer = accent.copy(alpha = 0.16f).compositeOver(Color(0xFF121214)),
+    onPrimaryContainer = Color(0xFFF5F5F7),
+    secondary = Color(0xFFF5F5F7),
+    onSecondary = Color(0xFF0A0A0C),
     background = Color(0xFF000000),
     onBackground = Color(0xFFF5F5F7),
-    surface = Color(0xFF0A0A0D),
+    surface = Color(0xFF0A0A0C),
     onSurface = Color(0xFFF5F5F7),
-    surfaceVariant = Color(0xFF16161C),
-    onSurfaceVariant = Color(0xFF9F9FB0),
+    surfaceVariant = Color(0xFF1C1C1F),
+    onSurfaceVariant = Color(0xFF9898A0),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0B0B0F),
-    surfaceContainer = Color(0xFF111117),
-    surfaceContainerHigh = Color(0xFF181821),
-    surfaceContainerHighest = Color(0xFF22222E),
-    outline = Color(0xFF2C2C3A),
-    outlineVariant = Color(0xFF242430),
-    error = Color(0xFFFF6B6B),
-    onError = Color(0xFF1A0000)
+    surfaceContainerLow = Color(0xFF0E0E10),
+    surfaceContainer = Color(0xFF141416),
+    surfaceContainerHigh = Color(0xFF1C1C1F),
+    surfaceContainerHighest = Color(0xFF26262A),
+    outline = Color(0xFF323238),
+    outlineVariant = Color(0xFF232327),
+    error = Color(0xFFFF453A),
+    onError = Color(0xFFFFFFFF)
 )
 
 private fun charcoalColorScheme(accent: Color): ColorScheme = darkColorScheme(
     primary = accent,
-    onPrimary = if (accent.luminance() > 0.45f) Color(0xFF0E1015) else Color(0xFFFFFFFF),
-    primaryContainer = accent.copy(alpha = 0.22f).compositeOver(Color(0xFF15161C)),
-    onPrimaryContainer = Color(0xFFF5F3FF),
-    secondary = accent,
-    onSecondary = Color(0xFF0E1015),
-    background = Color(0xFF0F1014),
-    onBackground = Color(0xFFF2F2F7),
-    surface = Color(0xFF15161C),
-    onSurface = Color(0xFFF2F2F7),
-    surfaceVariant = Color(0xFF1E2028),
-    onSurfaceVariant = Color(0xFFA6A9B8),
-    surfaceContainerLowest = Color(0xFF0B0C10),
-    surfaceContainerLow = Color(0xFF13141A),
-    surfaceContainer = Color(0xFF181A22),
-    surfaceContainerHigh = Color(0xFF20222C),
-    surfaceContainerHighest = Color(0xFF2A2D39),
-    outline = Color(0xFF343846),
-    outlineVariant = Color(0xFF282B36),
-    error = Color(0xFFFF6B6B),
-    onError = Color(0xFF1A0000)
+    onPrimary = if (accent.luminance() > 0.55f) Color(0xFF0F0F12) else Color(0xFFFFFFFF),
+    primaryContainer = accent.copy(alpha = 0.16f).compositeOver(Color(0xFF1B1B1F)),
+    onPrimaryContainer = Color(0xFFF5F5F7),
+    secondary = Color(0xFFF5F5F7),
+    onSecondary = Color(0xFF111113),
+    background = Color(0xFF111113),
+    onBackground = Color(0xFFF5F5F7),
+    surface = Color(0xFF18181B),
+    onSurface = Color(0xFFF5F5F7),
+    surfaceVariant = Color(0xFF222226),
+    onSurfaceVariant = Color(0xFF9E9EA6),
+    surfaceContainerLowest = Color(0xFF0C0C0E),
+    surfaceContainerLow = Color(0xFF161619),
+    surfaceContainer = Color(0xFF1B1B1F),
+    surfaceContainerHigh = Color(0xFF222226),
+    surfaceContainerHighest = Color(0xFF2C2C31),
+    outline = Color(0xFF3A3A40),
+    outlineVariant = Color(0xFF2A2A2F),
+    error = Color(0xFFFF453A),
+    onError = Color(0xFFFFFFFF)
 )
 
 private fun cleanLightColorScheme(accent: Color): ColorScheme {
@@ -102,24 +103,24 @@ private fun cleanLightColorScheme(accent: Color): ColorScheme {
     return lightColorScheme(
         primary = tuned,
         onPrimary = Color.White,
-        primaryContainer = tuned.copy(alpha = 0.14f).compositeOver(Color(0xFFFFFFFF)),
-        onPrimaryContainer = Color(0xFF18181F),
-        secondary = tuned,
+        primaryContainer = tuned.copy(alpha = 0.12f).compositeOver(Color(0xFFFFFFFF)),
+        onPrimaryContainer = Color(0xFF111114),
+        secondary = Color(0xFF111114),
         onSecondary = Color.White,
-        background = Color(0xFFFAFAFC),
-        onBackground = Color(0xFF111118),
+        background = Color(0xFFFFFFFF),
+        onBackground = Color(0xFF111114),
         surface = Color(0xFFFFFFFF),
-        onSurface = Color(0xFF111118),
-        surfaceVariant = Color(0xFFEEEFF4),
-        onSurfaceVariant = Color(0xFF555566),
+        onSurface = Color(0xFF111114),
+        surfaceVariant = Color(0xFFF2F2F5),
+        onSurfaceVariant = Color(0xFF63636B),
         surfaceContainerLowest = Color(0xFFFFFFFF),
-        surfaceContainerLow = Color(0xFFF6F6FA),
-        surfaceContainer = Color(0xFFF0F0F6),
-        surfaceContainerHigh = Color(0xFFE9E9F1),
-        surfaceContainerHighest = Color(0xFFE0E0EA),
-        outline = Color(0xFFC9C9D4),
-        outlineVariant = Color(0xFFDADAE6),
-        error = Color(0xFFD93838),
+        surfaceContainerLow = Color(0xFFF7F7F9),
+        surfaceContainer = Color(0xFFF2F2F5),
+        surfaceContainerHigh = Color(0xFFECECF0),
+        surfaceContainerHighest = Color(0xFFE4E4E9),
+        outline = Color(0xFFD1D1D6),
+        outlineVariant = Color(0xFFE5E5EA),
+        error = Color(0xFFD70015),
         onError = Color.White
     )
 }
@@ -142,9 +143,9 @@ val SonoraTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.6).sp
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.7).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -155,7 +156,7 @@ val SonoraTypography = Typography(
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = (-0.3).sp
@@ -171,7 +172,7 @@ val SonoraTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
-        lineHeight = 21.sp,
+        lineHeight = 20.sp,
         letterSpacing = (-0.1).sp
     ),
     titleSmall = TextStyle(
@@ -215,15 +216,15 @@ val SonoraTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.15.sp
+        letterSpacing = 0.1.sp
     )
 )
 
 val SonoraShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Composable
@@ -236,7 +237,7 @@ fun SonoraTheme(
     val targetAccent = if (useDynamicAccent) dynamicAccentColor else DefaultAccent
     val animatedAccent by animateColorAsState(
         targetValue = targetAccent,
-        animationSpec = tween(durationMillis = 550),
+        animationSpec = tween(durationMillis = 450),
         label = "accentColor"
     )
 
@@ -249,31 +250,31 @@ fun SonoraTheme(
     val extraColors = when (themeMode) {
         ThemeMode.AMOLED -> SonoraExtraColors(
             accent = animatedAccent,
-            surfaceElevated = Color(0xFF14141A),
-            surfaceSubtle = Color(0xFF0C0C11),
-            hairline = Color(0xFF23232F),
-            textMuted = Color(0xFF9696A8),
-            miniPlayerBackground = Color(0xFF14141A),
-            navBarBackground = Color(0xFF000000),
+            surfaceElevated = Color(0xFF121214),
+            surfaceSubtle = Color(0xFF0A0A0C),
+            hairline = Color(0xFF232327),
+            textMuted = Color(0xFF9898A0),
+            miniPlayerBackground = Color(0xFF141416),
+            navBarBackground = Color(0xFF08080A),
             isAmoled = true
         )
         ThemeMode.DARK -> SonoraExtraColors(
             accent = animatedAccent,
-            surfaceElevated = Color(0xFF1E2028),
-            surfaceSubtle = Color(0xFF15161C),
-            hairline = Color(0xFF2C2F3C),
-            textMuted = Color(0xFF9DA0B0),
-            miniPlayerBackground = Color(0xFF1C1E26),
-            navBarBackground = Color(0xFF0F1014),
+            surfaceElevated = Color(0xFF1B1B1F),
+            surfaceSubtle = Color(0xFF161619),
+            hairline = Color(0xFF2A2A2F),
+            textMuted = Color(0xFF9E9EA6),
+            miniPlayerBackground = Color(0xFF1B1B1F),
+            navBarBackground = Color(0xFF141417),
             isAmoled = false
         )
         ThemeMode.LIGHT -> SonoraExtraColors(
             accent = darkenForLightMode(animatedAccent),
-            surfaceElevated = Color(0xFFFFFFFF),
-            surfaceSubtle = Color(0xFFF2F2F7),
-            hairline = Color(0xFFE0E0E9),
-            textMuted = Color(0xFF5D5D6E),
-            miniPlayerBackground = Color(0xFFFFFFFF),
+            surfaceElevated = Color(0xFFF4F4F6),
+            surfaceSubtle = Color(0xFFF8F8FA),
+            hairline = Color(0xFFE5E5EA),
+            textMuted = Color(0xFF63636B),
+            miniPlayerBackground = Color(0xFFF6F6F8),
             navBarBackground = Color(0xFFFFFFFF),
             isAmoled = false
         )
@@ -305,15 +306,15 @@ suspend fun extractAccentColor(context: Context, imageUrl: String?): Color {
             val rawColor = palette.getVibrantColor(
                 palette.getLightVibrantColor(
                     palette.getMutedColor(
-                        palette.getDominantColor(0xFFA78BFA.toInt())
+                        palette.getDominantColor(0xFFFA2D48.toInt())
                     )
                 )
             )
-            // Ensure pleasant saturation & luminance on dark AMOLED backgrounds
+            // Keep extracted accents balanced and refined on dark & light surfaces
             val hsl = FloatArray(3)
             ColorUtils.colorToHSL(rawColor, hsl)
-            hsl[1] = hsl[1].coerceIn(0.35f, 0.85f)
-            hsl[2] = hsl[2].coerceIn(0.55f, 0.78f)
+            hsl[1] = hsl[1].coerceIn(0.32f, 0.78f)
+            hsl[2] = hsl[2].coerceIn(0.50f, 0.70f)
             Color(ColorUtils.HSLToColor(hsl))
         }.getOrDefault(DefaultAccent)
     }

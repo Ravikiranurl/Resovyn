@@ -9,7 +9,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -56,6 +55,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,6 +101,10 @@ import kotlin.math.abs
 
 private enum class PlayerPanelTab { NONE, LYRICS, EQ, AUDIO, QUEUE }
 
+/**
+ * Timeless, uncluttered, theme-aware Full Player (works seamlessly in AMOLED, Dark, and Light Mode).
+ * 100% opaque canvas with generous artwork, clean typography, custom SonoraSeekBar, and simple controls.
+ */
 @Composable
 fun FullPlayerOverlay(
     playerState: PlayerUiState,
@@ -134,6 +138,7 @@ fun FullPlayerOverlay(
 ) {
     val song = playerState.currentSong ?: return
     val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableStateOf(PlayerPanelTab.NONE) }
     var dragDownAccum by remember { mutableFloatStateOf(0f) }
@@ -152,18 +157,18 @@ fun FullPlayerOverlay(
     val sliderValue = if (isSeeking) seekFraction else realProgress
     val displayPosMs = if (isSeeking) (seekFraction * playerState.durationMs).toLong() else playerState.positionMs
 
-    // 100% opaque ambient obsidian gradient (zero bleed-through from underlying screens)
-    val topAmbient = extra.accent.copy(alpha = 0.30f).compositeOver(Color(0xFF0A0A10))
-    val midAmbient = extra.accent.copy(alpha = 0.08f).compositeOver(Color(0xFF07070B))
+    // Subtle, 100% opaque theme-matched wash (zero bleed-through, crisp in Light/Dark/AMOLED)
+    val baseBg = cs.background
+    val topWash = extra.accent.copy(alpha = 0.08f).compositeOver(baseBg)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    0.0f to topAmbient,
-                    0.46f to midAmbient,
-                    1.0f to Color(0xFF040407)
+                    0.0f to topWash,
+                    0.50f to baseBg,
+                    1.0f to baseBg
                 )
             )
             .pointerInput(activeTab) {
@@ -187,91 +192,93 @@ fun FullPlayerOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp),
+                .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(10.dp))
 
-            // Minimal grab handle
+            // Subtle drag handle
             Box(
                 modifier = Modifier
-                    .width(38.dp)
+                    .width(36.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF3E3E4E))
+                    .background(extra.hairline)
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // Studio Top Bar with circular action buttons & source badge
+            // Clean Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF181822))
-                        .border(0.75.dp, Color(0xFF2B2B3A), CircleShape)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDismiss()
-                        },
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDismiss()
+                    },
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, "Minimize", tint = Color(0xFFF5F5F7), modifier = Modifier.size(24.dp))
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        "Minimize",
+                        tint = cs.onBackground,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                ) {
                     Text(
-                        text = "NOW PLAYING",
+                        text = "PLAYING FROM",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.sp
                         ),
-                        color = Color(0xFFA0A2B4)
+                        color = extra.textMuted
                     )
-                    Spacer(Modifier.height(2.dp))
-                    val subLabel = buildString {
+                    val sourceLine = buildString {
                         append(playerState.queueSourceLabel)
                         playerState.activeSourceLabel?.takeIf { it.isNotBlank() }?.let {
-                            append(" • ")
+                            append(" · ")
                             append(it)
                         }
                     }
                     Text(
-                        text = subLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = if (playerState.activeSourceLabel != null) extra.accent else Color(0xFFD8D8E4),
+                        text = sourceLine,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = cs.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF181822))
-                        .border(0.75.dp, Color(0xFF2B2B3A), CircleShape)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onMoreOptions()
-                        },
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onMoreOptions()
+                    },
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Icon(Icons.Rounded.MoreHoriz, "More options", tint = Color(0xFFF5F5F7), modifier = Modifier.size(22.dp))
+                    Icon(
+                        Icons.Rounded.MoreHoriz,
+                        "More options",
+                        tint = cs.onBackground,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
 
-            // Center Stage (Artwork / Lyrics / EQ / Timer & Audio / Queue)
+            // Center Stage: Artwork or Active Panel (Lyrics / EQ / Timer / Queue)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(vertical = 14.dp),
+                    .padding(vertical = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 AnimatedContent(
@@ -323,26 +330,19 @@ fun FullPlayerOverlay(
                                         },
                                         label = "swipeCover"
                                     ) { target ->
-                                        Box(
+                                        ArtworkImage(
+                                            url = target.highResThumbnailUrl,
+                                            contentDescription = target.title,
                                             modifier = Modifier
-                                                .fillMaxWidth(0.94f)
+                                                .fillMaxWidth(0.96f)
                                                 .aspectRatio(1f)
                                                 .graphicsLayer {
                                                     translationX = artDragX * 0.55f
                                                     alpha = 1f - (abs(artDragX) / 560f).coerceIn(0f, 0.35f)
-                                                }
-                                                .clip(RoundedCornerShape(24.dp))
-                                                .background(Color(0xFF15151E))
-                                                .border(1.dp, Color(0xFF2F2F3E), RoundedCornerShape(24.dp))
-                                        ) {
-                                            ArtworkImage(
-                                                url = target.highResThumbnailUrl,
-                                                contentDescription = target.title,
-                                                modifier = Modifier.fillMaxSize(),
-                                                shape = RoundedCornerShape(24.dp),
-                                                iconSize = 72.dp
-                                            )
-                                        }
+                                                },
+                                            shape = RoundedCornerShape(16.dp),
+                                            iconSize = 72.dp
+                                        )
                                     }
                                 }
                             }
@@ -363,7 +363,7 @@ fun FullPlayerOverlay(
                                         onBandChange = onEqBandChange,
                                         onBassBoostChange = onEqBassBoostChange,
                                         onReset = onResetEq,
-                                        darkSurfaceOnly = true
+                                        darkSurfaceOnly = false
                                     )
                                 }
                             }
@@ -392,26 +392,24 @@ fun FullPlayerOverlay(
                 }
             }
 
-            // Sleek inline status / error pill (only visible when switching source or failed)
+            // Inline Status / Error Bar (only shown while resolving or on error)
             playerState.errorMessage?.let { err ->
-                val isRetrying = err.contains("Finding best stream", ignoreCase = true)
+                val isRetrying = err.contains("Finding best stream", ignoreCase = true) ||
+                    err.contains("Switching audio source", ignoreCase = true)
                 val pillBg = if (isRetrying) {
-                    extra.accent.copy(alpha = 0.16f).compositeOver(Color(0xFF14141C))
+                    extra.surfaceElevated
                 } else {
-                    Color(0xFF2B171B)
+                    cs.error.copy(alpha = 0.14f).compositeOver(baseBg)
                 }
-                val pillBorder = if (isRetrying) extra.accent else Color(0xFF6B2D38)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 12.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(pillBg)
-                        .border(0.8.dp, pillBorder, RoundedCornerShape(14.dp))
-                        .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isRetrying) {
                         CircularProgressIndicator(
@@ -424,21 +422,21 @@ fun FullPlayerOverlay(
                     Text(
                         text = err,
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = if (isRetrying) Color(0xFFF5F5F7) else Color(0xFFFFC6CC),
+                        color = if (isRetrying) cs.onBackground else cs.error,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                        Text("Retry", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("Retry", color = cs.onBackground, style = MaterialTheme.typography.labelMedium)
                     }
-                    TextButton(onClick = onSkipNext, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    TextButton(onClick = onSkipNext, contentPadding = PaddingValues(horizontal = 8.dp)) {
                         Text("Next", color = extra.accent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
 
-            // Track Title, Artist & Like Button
+            // Title, Artist & Like
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -452,7 +450,7 @@ fun FullPlayerOverlay(
                     label = "playerTitle",
                     modifier = Modifier.weight(1f)
                 ) { target ->
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = target.title,
                             style = MaterialTheme.typography.headlineSmall.copy(
@@ -460,54 +458,45 @@ fun FullPlayerOverlay(
                                 fontSize = 22.sp,
                                 letterSpacing = (-0.4).sp
                             ),
-                            color = Color(0xFFFFFFFF),
+                            color = cs.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = target.displayArtist,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = Color(0xFFA6A8BA),
+                            color = extra.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Spacer(Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isLiked) extra.accent.copy(alpha = 0.22f).compositeOver(Color(0xFF15151E))
-                            else Color(0xFF181822)
-                        )
-                        .border(0.8.dp, if (isLiked) extra.accent else Color(0xFF2B2B3A), CircleShape)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onToggleLike()
-                        },
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleLike()
+                    },
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = if (isLiked) "Unlike" else "Like",
-                        tint = if (isLiked) extra.accent else Color(0xFFF5F5F7),
-                        modifier = Modifier.size(22.dp)
+                        tint = if (isLiked) extra.accent else extra.textMuted,
+                        modifier = Modifier.size(25.dp)
                     )
                 }
             }
 
             Spacer(Modifier.height(14.dp))
 
-            // Sleek Custom Slim Seek Bar (replaces clunky M3 vertical-bar Slider)
+            // Sleek Custom Seek Bar
             SonoraSeekBar(
                 progress = sliderValue,
                 bufferedProgress = bufferedProgress,
-                activeColor = Color(0xFFFFFFFF),
-                bufferedColor = Color(0xFF454558),
-                trackColor = Color(0xFF242430),
-                thumbColor = Color(0xFFFFFFFF),
+                activeColor = cs.onBackground,
+                bufferedColor = extra.hairline.copy(alpha = 0.9f).compositeOver(cs.surfaceVariant),
+                trackColor = cs.surfaceVariant,
+                thumbColor = cs.onBackground,
                 onValueChange = {
                     isSeeking = true
                     seekFraction = it
@@ -525,34 +514,31 @@ fun FullPlayerOverlay(
             ) {
                 Text(
                     text = formatDuration(displayPosMs),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = Color(0xFFA0A2B4)
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extra.textMuted
                 )
                 if (playerState.sleepTimerOption != SleepTimerOption.OFF) {
                     val timerText = if (playerState.sleepTimerOption == SleepTimerOption.END_OF_TRACK) {
-                        "Timer • End of song"
+                        "Timer · End of song"
                     } else {
-                        "Timer • %d:%02d".format(playerState.sleepTimerRemainingSec / 60, playerState.sleepTimerRemainingSec % 60)
+                        "Timer · %d:%02d".format(playerState.sleepTimerRemainingSec / 60, playerState.sleepTimerRemainingSec % 60)
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(extra.accent.copy(alpha = 0.18f).compositeOver(Color(0xFF14141C)))
-                            .padding(horizontal = 10.dp, vertical = 2.dp)
-                    ) {
-                        Text(timerText, style = MaterialTheme.typography.labelSmall, color = extra.accent)
-                    }
+                    Text(
+                        text = timerText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = extra.accent
+                    )
                 }
                 Text(
                     text = formatDuration(playerState.durationMs),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = Color(0xFFA0A2B4)
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extra.textMuted
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // Balanced Sculptural Transport Deck
+            // Iconic Balanced Transport Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -567,7 +553,7 @@ fun FullPlayerOverlay(
                 ) {
                     Icon(
                         Icons.Rounded.Shuffle, "Shuffle",
-                        tint = if (playerState.shuffleEnabled) extra.accent else Color(0xFF9C9EB0),
+                        tint = if (playerState.shuffleEnabled) extra.accent else extra.textMuted,
                         modifier = Modifier.size(23.dp)
                     )
                 }
@@ -577,17 +563,15 @@ fun FullPlayerOverlay(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSkipPrevious()
                     },
-                    modifier = Modifier.size(54.dp)
+                    modifier = Modifier.size(56.dp)
                 ) {
-                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(40.dp))
+                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = cs.onBackground, modifier = Modifier.size(42.dp))
                 }
-                // Play / Pause sculptural disc
                 Box(
                     modifier = Modifier
-                        .size(74.dp)
+                        .size(72.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFFFFFFF))
-                        .border(3.dp, extra.accent.copy(alpha = 0.25f).compositeOver(Color(0xFF181822)), CircleShape)
+                        .background(cs.onBackground)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTogglePlayPause()
@@ -595,12 +579,12 @@ fun FullPlayerOverlay(
                     contentAlignment = Alignment.Center
                 ) {
                     if (playerState.isBuffering && !playerState.isPlaying) {
-                        CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.6.dp, color = Color(0xFF0A0A0F))
+                        CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.6.dp, color = cs.background)
                     } else {
                         Icon(
                             imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                            tint = Color(0xFF0A0A0F),
+                            tint = cs.background,
                             modifier = Modifier.size(38.dp)
                         )
                     }
@@ -611,9 +595,9 @@ fun FullPlayerOverlay(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSkipNext()
                     },
-                    modifier = Modifier.size(54.dp)
+                    modifier = Modifier.size(56.dp)
                 ) {
-                    Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(40.dp))
+                    Icon(Icons.Rounded.SkipNext, "Next", tint = cs.onBackground, modifier = Modifier.size(42.dp))
                 }
                 IconButton(
                     onClick = {
@@ -625,49 +609,51 @@ fun FullPlayerOverlay(
                     val icon = if (playerState.repeatMode == PlaybackRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
                     Icon(
                         icon, "Repeat",
-                        tint = if (playerState.repeatMode != PlaybackRepeatMode.OFF) extra.accent else Color(0xFF9C9EB0),
+                        tint = if (playerState.repeatMode != PlaybackRepeatMode.OFF) extra.accent else extra.textMuted,
                         modifier = Modifier.size(23.dp)
                     )
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(22.dp))
 
-            // Modern Opaque Segmented Bottom Utility Dock
+            // Clean, Unboxed 4-Action Utility Row
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF14141C))
-                    .border(0.8.dp, Color(0xFF282836), RoundedCornerShape(16.dp))
-                    .padding(5.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                PlayerTabChip(Icons.Outlined.Lyrics, "Lyrics", activeTab == PlayerPanelTab.LYRICS, Modifier.weight(1f)) {
+                PlayerActionButton(
+                    icon = Icons.Outlined.Lyrics,
+                    label = "Lyrics",
+                    selected = activeTab == PlayerPanelTab.LYRICS
+                ) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activeTab = if (activeTab == PlayerPanelTab.LYRICS) PlayerPanelTab.NONE else PlayerPanelTab.LYRICS
                 }
-                PlayerTabChip(
-                    Icons.Rounded.Equalizer,
-                    "EQ",
-                    activeTab == PlayerPanelTab.EQ,
-                    Modifier.weight(1f),
+                PlayerActionButton(
+                    icon = Icons.Rounded.Equalizer,
+                    label = "EQ",
+                    selected = activeTab == PlayerPanelTab.EQ,
                     badgeDot = eqSettings.enabled
                 ) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activeTab = if (activeTab == PlayerPanelTab.EQ) PlayerPanelTab.NONE else PlayerPanelTab.EQ
                 }
-                PlayerTabChip(
-                    Icons.Outlined.Timer,
-                    "Timer",
-                    activeTab == PlayerPanelTab.AUDIO,
-                    Modifier.weight(1f),
+                PlayerActionButton(
+                    icon = Icons.Outlined.Timer,
+                    label = "Timer",
+                    selected = activeTab == PlayerPanelTab.AUDIO,
                     badgeDot = playerState.sleepTimerOption != SleepTimerOption.OFF || abs(playerState.playbackSpeed - 1f) > 0.05f
                 ) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activeTab = if (activeTab == PlayerPanelTab.AUDIO) PlayerPanelTab.NONE else PlayerPanelTab.AUDIO
                 }
-                PlayerTabChip(Icons.AutoMirrored.Outlined.QueueMusic, "Queue", activeTab == PlayerPanelTab.QUEUE, Modifier.weight(1f)) {
+                PlayerActionButton(
+                    icon = Icons.AutoMirrored.Outlined.QueueMusic,
+                    label = "Queue",
+                    selected = activeTab == PlayerPanelTab.QUEUE
+                ) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activeTab = if (activeTab == PlayerPanelTab.QUEUE) PlayerPanelTab.NONE else PlayerPanelTab.QUEUE
                 }
@@ -679,31 +665,27 @@ fun FullPlayerOverlay(
 }
 
 @Composable
-private fun PlayerTabChip(
+private fun PlayerActionButton(
     icon: ImageVector,
     label: String,
     selected: Boolean,
-    modifier: Modifier = Modifier,
     badgeDot: Boolean = false,
     onClick: () -> Unit
 ) {
     val extra = LocalSonoraColors.current
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(11.dp))
-            .background(if (selected) Color(0xFF282838) else Color.Transparent)
+    val cs = MaterialTheme.colorScheme
+    val tint = if (selected) extra.accent else extra.textMuted
+
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box {
-            Icon(
-                icon,
-                label,
-                tint = if (selected) extra.accent else Color(0xFFB4B6C8),
-                modifier = Modifier.size(17.dp)
-            )
+            Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp))
             if (badgeDot) {
                 Box(
                     modifier = Modifier
@@ -714,14 +696,12 @@ private fun PlayerTabChip(
                 )
             }
         }
-        Spacer(Modifier.width(5.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
+            style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             ),
-            color = if (selected) Color.White else Color(0xFFB4B6C8),
-            maxLines = 1
+            color = if (selected) cs.onBackground else extra.textMuted
         )
     }
 }
@@ -733,6 +713,7 @@ private fun LyricsPanel(
     onSeek: (Long) -> Unit
 ) {
     val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
 
@@ -744,7 +725,7 @@ private fun LyricsPanel(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.GraphicEq, null, tint = extra.accent, modifier = Modifier.size(44.dp))
                 Spacer(Modifier.height(10.dp))
-                Text("Instrumental track", style = MaterialTheme.typography.titleLarge, color = Color(0xFFE5E5EF))
+                Text("Instrumental track", style = MaterialTheme.typography.titleLarge, color = cs.onBackground)
             }
         }
         lyricsState.result.hasSynced -> {
@@ -772,7 +753,7 @@ private fun LyricsPanel(
                         } else {
                             MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium)
                         },
-                        color = if (isActive) Color.White else Color(0xFF6E7082),
+                        color = if (isActive) cs.onBackground else extra.textMuted.copy(alpha = 0.55f),
                         textAlign = TextAlign.Start,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -791,18 +772,18 @@ private fun LyricsPanel(
                     Text(
                         text = lyricsState.result.plainLyrics,
                         style = MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp),
-                        color = Color(0xFFE4E4EE)
+                        color = cs.onBackground
                     )
                 }
             }
         }
         else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Outlined.Lyrics, null, tint = Color(0xFF6E7082), modifier = Modifier.size(44.dp))
+                Icon(Icons.Outlined.Lyrics, null, tint = extra.textMuted, modifier = Modifier.size(44.dp))
                 Spacer(Modifier.height(10.dp))
-                Text("No lyrics found", style = MaterialTheme.typography.titleMedium, color = Color(0xFFC4C6D6))
+                Text("No lyrics found", style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
                 Spacer(Modifier.height(4.dp))
-                Text("Lyrics appear automatically when available", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8C8EA0))
+                Text("Lyrics appear automatically when available", style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
             }
         }
     }
@@ -819,6 +800,7 @@ private fun QueuePanel(
     onClear: () -> Unit
 ) {
     val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -827,8 +809,8 @@ private fun QueuePanel(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("Up Next", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                Text("${queue.size} ${if (queue.size == 1) "track" else "tracks"} in queue", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9EA0B2))
+                Text("Up Next", style = MaterialTheme.typography.titleLarge, color = cs.onBackground)
+                Text("${queue.size} ${if (queue.size == 1) "track" else "tracks"}", style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
             }
             if (queue.size > 1) {
                 TextButton(
@@ -843,59 +825,68 @@ private fun QueuePanel(
                 }
             }
         }
-        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
             itemsIndexed(queue, key = { idx, s -> "${s.id}_$idx" }) { index, song ->
                 val isCurrent = index == currentIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (isCurrent) extra.accent.copy(alpha = 0.2f).compositeOver(Color(0xFF14141C))
-                            else Color(0xFF101016)
-                        )
-                        .border(
-                            0.6.dp,
-                            if (isCurrent) extra.accent else Color(0xFF1E1E28),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(index)
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isCurrent) extra.surfaceElevated else Color.Transparent)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(index)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.size(44.dp)) {
+                            ArtworkImage(song.thumbnailUrl, song.title, Modifier.fillMaxSize(), RoundedCornerShape(8.dp), 18.dp)
+                            if (isCurrent) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.55f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    EqualizerBars(color = extra.accent, isPlaying = isPlaying)
+                                }
+                            }
                         }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.size(44.dp)) {
-                        ArtworkImage(song.thumbnailUrl, song.title, Modifier.fillMaxSize(), RoundedCornerShape(9.dp), 18.dp)
-                        if (isCurrent) {
-                            Box(
-                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp)).background(Color.Black.copy(alpha = 0.58f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                EqualizerBars(color = extra.accent, isPlaying = isPlaying)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                song.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (isCurrent) extra.accent else cs.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                song.displayArtist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extra.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (!isCurrent) {
+                            if (index > 0) {
+                                IconButton(onClick = { onMove(index, index - 1) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Rounded.ArrowUpward, "Move up", tint = extra.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            if (index < queue.lastIndex) {
+                                IconButton(onClick = { onMove(index, index + 1) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Rounded.ArrowDownward, "Move down", tint = extra.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            IconButton(onClick = { onRemove(index) }, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Rounded.Close, "Remove", tint = extra.textMuted, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(song.title, style = MaterialTheme.typography.titleMedium, color = if (isCurrent) extra.accent else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(song.displayArtist, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9EA0B2), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (!isCurrent) {
-                        if (index > 0) {
-                            IconButton(onClick = { onMove(index, index - 1) }, modifier = Modifier.size(30.dp)) {
-                                Icon(Icons.Rounded.ArrowUpward, "Move up", tint = Color(0xFF9EA0B2), modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        if (index < queue.lastIndex) {
-                            IconButton(onClick = { onMove(index, index + 1) }, modifier = Modifier.size(30.dp)) {
-                                Icon(Icons.Rounded.ArrowDownward, "Move down", tint = Color(0xFF9EA0B2), modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        IconButton(onClick = { onRemove(index) }, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Rounded.Close, "Remove", tint = Color(0xFF9EA0B2), modifier = Modifier.size(16.dp))
-                        }
+                    if (!isCurrent && index < queue.lastIndex) {
+                        HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 64.dp))
                     }
                 }
             }
@@ -914,6 +905,7 @@ private fun AudioControlsPanel(
     onToggleSkipSilence: (Boolean) -> Unit
 ) {
     val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
@@ -922,24 +914,21 @@ private fun AudioControlsPanel(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(vertical = 4.dp)
     ) {
-        // Playback Speed Card
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF15151C))
-                    .border(0.8.dp, Color(0xFF282834), RoundedCornerShape(16.dp))
-                    .padding(14.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(extra.surfaceElevated)
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Speed, null, tint = extra.accent, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Rounded.Speed, null, tint = extra.accent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text("Playback Speed", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                        Text("Current: ${currentSpeed}x", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9EA0B2))
-                    }
+                    Text("Playback Speed", style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
+                    Spacer(Modifier.weight(1f))
+                    Text("${currentSpeed}x", style = MaterialTheme.typography.labelLarge, color = extra.textMuted)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     speeds.forEach { sp ->
@@ -947,9 +936,8 @@ private fun AudioControlsPanel(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(CircleShape)
-                                .background(if (selected) Color.White else Color(0xFF20202C))
-                                .border(0.75.dp, if (selected) Color.White else Color(0xFF303040), CircleShape)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) cs.onBackground else cs.surfaceVariant)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSetSpeed(sp)
@@ -960,7 +948,7 @@ private fun AudioControlsPanel(
                             Text(
                                 text = "${sp}x",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) Color(0xFF0A0A0F) else Color.White,
+                                color = if (selected) cs.background else cs.onBackground,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             )
                         }
@@ -969,24 +957,19 @@ private fun AudioControlsPanel(
             }
         }
 
-        // Sleep Timer Card
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF15151C))
-                    .border(0.8.dp, Color(0xFF282834), RoundedCornerShape(16.dp))
-                    .padding(14.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(extra.surfaceElevated)
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Timer, null, tint = extra.accent, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Outlined.Timer, null, tint = extra.accent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text("Sleep Timer", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                        Text("Automatically pause music so you can drift off", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9EA0B2))
-                    }
+                    Text("Sleep Timer", style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
                 }
                 SleepTimerOption.entries.chunked(2).forEach { pair ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -995,12 +978,8 @@ private fun AudioControlsPanel(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(
-                                        if (selected) extra.accent.copy(alpha = 0.22f).compositeOver(Color(0xFF1A1A24))
-                                        else Color(0xFF20202C)
-                                    )
-                                    .border(0.8.dp, if (selected) extra.accent else Color(0xFF303040), RoundedCornerShape(11.dp))
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) extra.accent else cs.surfaceVariant)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSetSleepTimer(opt)
@@ -1013,7 +992,7 @@ private fun AudioControlsPanel(
                                         "%d:%02d left".format(sleepTimerRemainingSec / 60, sleepTimerRemainingSec % 60)
                                     } else opt.label,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) extra.accent else Color.White
+                                    color = if (selected) cs.onPrimary else cs.onBackground
                                 )
                             }
                         }
@@ -1023,21 +1002,19 @@ private fun AudioControlsPanel(
             }
         }
 
-        // Skip Silence Card
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF15151C))
-                    .border(0.8.dp, Color(0xFF282834), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(extra.surfaceElevated)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Skip Silence", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    Text("Trim quiet pauses between notes and tracks", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9EA0B2))
+                    Text("Skip Silence", style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
+                    Text("Shorten quiet pauses between notes", style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
                 }
                 Spacer(Modifier.width(8.dp))
                 Switch(
@@ -1046,12 +1023,7 @@ private fun AudioControlsPanel(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleSkipSilence(it)
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = extra.accent,
-                        checkedThumbColor = Color(0xFF0A0A0E),
-                        uncheckedTrackColor = Color(0xFF2C2C3A),
-                        uncheckedThumbColor = Color(0xFF9EA0B2)
-                    )
+                    colors = SwitchDefaults.colors(checkedTrackColor = extra.accent)
                 )
             }
         }

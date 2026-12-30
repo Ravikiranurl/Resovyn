@@ -1,7 +1,6 @@
 package com.sonora.music.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,9 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,16 +38,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.sonora.music.domain.HomeShelfItem
 import com.sonora.music.domain.ShelfItemType
@@ -64,14 +58,14 @@ import com.sonora.music.ui.components.SectionHeader
 import com.sonora.music.ui.theme.LocalSonoraColors
 
 private enum class HomeFilter(val label: String) {
-    ALL("For You"),
+    ALL("All"),
     SONGS("Songs"),
     ALBUMS("Albums")
 }
 
 /**
- * Editorial, 100% opaque Home screen with a Spotlight Hero Card, Quick Replay grid,
- * Featured Albums carousel, and crisp Songs feed.
+ * Clean, effortless, flagship-style Home screen inspired by Apple Music minimalism.
+ * Zero border soup, zero loud gradients, generous artwork and crisp typography.
  */
 @Composable
 fun HomeScreen(
@@ -91,6 +85,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var filter by remember { mutableStateOf(HomeFilter.ALL) }
 
@@ -109,124 +104,71 @@ fun HomeScreen(
             .distinctBy { it.id }
     }
 
-    val spotlightSong = remember(allSongs, currentSongId) {
-        allSongs.firstOrNull { it.id == currentSongId } ?: allSongs.firstOrNull()
-    }
-    val quickSongs = remember(allSongs, spotlightSong) {
-        if (allSongs.size > 6 && spotlightSong != null) {
-            allSongs.filterNot { it.id == spotlightSong.id }.take(6)
-        } else {
-            allSongs.take(6)
-        }
-    }
-    val trackList = remember(allSongs, quickSongs, spotlightSong, filter) {
+    val quickSongs = remember(allSongs) { allSongs.take(6) }
+    val featuredSongs = remember(allSongs) { allSongs.take(10) }
+    val trackList = remember(allSongs, quickSongs, filter) {
         if (filter == HomeFilter.SONGS) allSongs
         else {
-            val usedIds = buildSet {
-                spotlightSong?.let { add(it.id) }
-                quickSongs.forEach { add(it.id) }
-            }
-            val rest = allSongs.filterNot { it.id in usedIds }
-            if (rest.isNotEmpty()) rest.take(20) else allSongs.take(20)
+            val quickIds = quickSongs.map { it.id }.toSet()
+            val rest = allSongs.filterNot { it.id in quickIds }
+            if (rest.isNotEmpty()) rest.take(24) else allSongs.take(24)
         }
     }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(cs.background),
         contentPadding = PaddingValues(
-            top = 10.dp,
+            top = 12.dp,
             bottom = bottomPadding.calculateBottomPadding() + 24.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // Editorial Wordmark Header
+        // Minimal, unmistakable Header
         item(key = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                    .padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Sonora",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.8).sp
-                            ),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(extra.accent)
-                        )
-                    }
-                    Text(
-                        text = if (isSignedIn) "Connected to YouTube Music" else "High-clarity ad-free audio",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extra.textMuted
-                    )
-                }
+                Text(
+                    text = "Home",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = cs.onBackground
+                )
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(extra.surfaceElevated)
-                            .border(0.75.dp, extra.hairline, CircleShape)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onQuickSearchClick()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onQuickSearchClick()
+                    }) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = "Search",
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(19.dp)
+                            tint = cs.onBackground,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(extra.surfaceElevated)
-                            .border(
-                                width = if (isSignedIn) 1.5.dp else 0.75.dp,
-                                color = if (isSignedIn) extra.accent else extra.hairline,
-                                shape = CircleShape
-                            )
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onAccountClick()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
+                    IconButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAccountClick()
+                    }) {
                         if (isSignedIn && !accountAvatarUrl.isNullOrBlank()) {
                             AsyncImage(
                                 model = accountAvatarUrl,
                                 contentDescription = "Account",
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.size(30.dp).clip(CircleShape)
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.AccountCircle,
                                 contentDescription = "Account",
                                 tint = if (isSignedIn) extra.accent else extra.textMuted,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(28.dp)
                             )
                         }
                     }
@@ -234,7 +176,7 @@ fun HomeScreen(
             }
         }
 
-        // Sleek Filter Pills: For You | Songs | Albums
+        // Clean Filter Pills: All | Songs | Albums
         item(key = "filters") {
             Row(
                 modifier = Modifier
@@ -247,15 +189,7 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(
-                                if (selected) extra.accent
-                                else extra.surfaceElevated
-                            )
-                            .border(
-                                0.75.dp,
-                                if (selected) extra.accent else extra.hairline,
-                                CircleShape
-                            )
+                            .background(if (selected) cs.onBackground else extra.surfaceElevated)
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 filter = tab
@@ -265,9 +199,9 @@ fun HomeScreen(
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                             ),
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground
+                            color = if (selected) cs.background else cs.onBackground
                         )
                     }
                 }
@@ -282,74 +216,71 @@ fun HomeScreen(
                 item(key = "error") { ErrorStateView(message = homeState.error, onRetry = onRetry) }
             }
             else -> {
-                // Featured Spotlight Hero Card
-                if (filter == HomeFilter.ALL && spotlightSong != null) {
-                    item(key = "spotlight") {
-                        SpotlightHeroCard(
-                            song = spotlightSong,
-                            isCurrent = spotlightSong.id == currentSongId,
-                            isPlaying = isPlaying,
-                            onPlay = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onPlaySong(spotlightSong)
-                            },
-                            onShuffle = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                val pick = allSongs.filterNot { it.id == spotlightSong.id }.randomOrNull() ?: spotlightSong
-                                onPlaySong(pick)
-                            },
-                            onMore = { onSongMore(spotlightSong) },
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                }
-
-                // Quick 2×3 Replay Grid (For You view only)
+                // Quick Play 2×3 Tonal Grid (All view only)
                 if (filter == HomeFilter.ALL && quickSongs.isNotEmpty()) {
                     item(key = "quick_grid") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionHeader(title = "Quick Replay", subtitle = "Jump straight into a track")
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(9.dp)
-                            ) {
-                                quickSongs.chunked(2).forEach { pair ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                                    ) {
-                                        pair.forEach { song ->
-                                            FastQuickTile(
-                                                song = song,
-                                                isCurrent = song.id == currentSongId,
-                                                isPlaying = isPlaying,
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onPlaySong(song)
-                                                },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            quickSongs.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    pair.forEach { song ->
+                                        QuickPlayTile(
+                                            song = song,
+                                            isCurrent = song.id == currentSongId,
+                                            isPlaying = isPlaying,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onPlaySong(song)
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
                     }
                 }
 
-                // Featured Albums Section
+                // Listen Now horizontal artwork carousel (All view only)
+                if (filter == HomeFilter.ALL && featuredSongs.size > 3) {
+                    item(key = "listen_now") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader(title = "Listen Now")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(featuredSongs, key = { "feat_${it.id}" }) { song ->
+                                    SquareSongCard(
+                                        song = song,
+                                        isCurrent = song.id == currentSongId,
+                                        isPlaying = isPlaying,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onPlaySong(song)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Albums Section
                 if (filter != HomeFilter.SONGS && allAlbums.isNotEmpty()) {
                     item(key = "albums_section") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionHeader(
-                                title = "Featured Albums",
-                                subtitle = if (filter == HomeFilter.ALBUMS) "${allAlbums.size} releases" else "Swipe to explore"
-                            )
+                            SectionHeader(title = "Albums")
                             if (filter == HomeFilter.ALBUMS) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    verticalArrangement = Arrangement.spacedBy(18.dp)
                                 ) {
                                     allAlbums.chunked(2).forEach { pair ->
                                         Row(
@@ -382,7 +313,7 @@ fun HomeScreen(
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onShelfItemClick(album)
                                             },
-                                            modifier = Modifier.width(152.dp)
+                                            modifier = Modifier.width(154.dp)
                                         )
                                     }
                                 }
@@ -391,13 +322,10 @@ fun HomeScreen(
                     }
                 }
 
-                // Songs List
+                // Clean Song List
                 if (filter != HomeFilter.ALBUMS && trackList.isNotEmpty()) {
                     item(key = "songs_header") {
-                        SectionHeader(
-                            title = if (filter == HomeFilter.SONGS) "All Songs" else "Fresh Picks",
-                            subtitle = "${trackList.size} tracks ready to play"
-                        )
+                        SectionHeader(title = if (filter == HomeFilter.SONGS) "All Songs" else "More Tracks")
                     }
                     itemsIndexed(trackList, key = { idx, s -> "trk_${s.id}_$idx" }) { idx, song ->
                         val isCurrent = song.id == currentSongId
@@ -405,15 +333,11 @@ fun HomeScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(
-                                        if (isCurrent) extra.accent.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.background)
-                                        else MaterialTheme.colorScheme.background
-                                    )
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onPlaySong(song)
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(modifier = Modifier.size(50.dp)) {
@@ -421,15 +345,15 @@ fun HomeScreen(
                                         url = song.thumbnailUrl,
                                         contentDescription = song.title,
                                         modifier = Modifier.fillMaxSize(),
-                                        shape = RoundedCornerShape(10.dp),
-                                        iconSize = 18.dp
+                                        shape = RoundedCornerShape(8.dp),
+                                        iconSize = 20.dp
                                     )
                                     if (isCurrent) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color.Black.copy(alpha = 0.56f)),
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.Black.copy(alpha = 0.55f)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             EqualizerBars(extra.accent, isPlaying)
@@ -441,13 +365,13 @@ fun HomeScreen(
                                     Text(
                                         text = song.title,
                                         style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium
                                         ),
-                                        color = if (isCurrent) extra.accent else MaterialTheme.colorScheme.onBackground,
+                                        color = if (isCurrent) extra.accent else cs.onBackground,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(Modifier.height(2.dp))
+                                    Spacer(Modifier.height(1.dp))
                                     Text(
                                         text = song.displayArtist,
                                         style = MaterialTheme.typography.bodySmall,
@@ -469,20 +393,20 @@ fun HomeScreen(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSongMore(song)
                                     },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(38.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.MoreVert,
                                         contentDescription = "Options",
                                         tint = extra.textMuted,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
                             if (idx < trackList.lastIndex) {
                                 HorizontalDivider(
                                     color = extra.hairline,
-                                    thickness = 0.6.dp,
+                                    thickness = 0.5.dp,
                                     modifier = Modifier.padding(start = 78.dp, end = 16.dp)
                                 )
                             }
@@ -495,168 +419,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SpotlightHeroCard(
-    song: Song,
-    isCurrent: Boolean,
-    isPlaying: Boolean,
-    onPlay: () -> Unit,
-    onShuffle: () -> Unit,
-    onMore: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val extra = LocalSonoraColors.current
-    val base = extra.surfaceElevated
-    val tintTop = extra.accent.copy(alpha = 0.24f).compositeOver(base)
-    val tintBottom = extra.accent.copy(alpha = 0.08f).compositeOver(base)
-    val borderColor = extra.accent.copy(alpha = 0.35f).compositeOver(extra.hairline)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(Brush.linearGradient(listOf(tintTop, tintBottom)))
-            .border(1.dp, borderColor, RoundedCornerShape(22.dp))
-            .clickable(onClick = onPlay)
-            .padding(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(extra.accent.copy(alpha = 0.18f).compositeOver(base))
-                        .border(0.6.dp, extra.accent.copy(alpha = 0.45f), CircleShape)
-                        .padding(horizontal = 9.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = if (isCurrent && isPlaying) "NOW PLAYING" else "SPOTLIGHT",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        ),
-                        color = extra.accent
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = song.title,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 24.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = song.displayArtist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extra.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(Modifier.height(2.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(extra.accent)
-                            .clickable(onClick = onPlay)
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Play",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (isCurrent && isPlaying) "Playing" else "Play",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(0.7.dp, extra.hairline, CircleShape)
-                            .clickable(onClick = onShuffle),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = "Surprise track",
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(0.7.dp, extra.hairline, CircleShape)
-                            .clickable(onClick = onMore),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "More options",
-                            tint = extra.textMuted,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                }
-            }
-
-            Box(modifier = Modifier.size(108.dp)) {
-                ArtworkImage(
-                    url = song.thumbnailUrl,
-                    contentDescription = song.title,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .border(0.8.dp, borderColor, RoundedCornerShape(16.dp)),
-                    shape = RoundedCornerShape(16.dp),
-                    iconSize = 32.dp
-                )
-                if (isCurrent) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.Black.copy(alpha = 0.45f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        EqualizerBars(extra.accent, isPlaying)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FastQuickTile(
+private fun QuickPlayTile(
     song: Song,
     isCurrent: Boolean,
     isPlaying: Boolean,
@@ -664,28 +427,21 @@ private fun FastQuickTile(
     modifier: Modifier = Modifier
 ) {
     val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = modifier
-            .height(56.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(
-                if (isCurrent) extra.accent.copy(alpha = 0.16f).compositeOver(extra.surfaceElevated)
-                else extra.surfaceElevated
-            )
-            .border(
-                width = 0.75.dp,
-                color = if (isCurrent) extra.accent else extra.hairline,
-                shape = RoundedCornerShape(12.dp)
-            )
+            .height(54.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(extra.surfaceElevated)
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(56.dp)) {
+        Box(modifier = Modifier.size(54.dp)) {
             ArtworkImage(
                 url = song.thumbnailUrl,
                 contentDescription = song.title,
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp),
+                shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp),
                 iconSize = 18.dp
             )
             if (isCurrent) {
@@ -703,12 +459,68 @@ private fun FastQuickTile(
         Text(
             text = song.title,
             style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                fontWeight = FontWeight.Medium
             ),
-            color = if (isCurrent) extra.accent else MaterialTheme.colorScheme.onBackground,
+            color = if (isCurrent) extra.accent else cs.onBackground,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(end = 10.dp)
+        )
+    }
+}
+
+@Composable
+private fun SquareSongCard(
+    song: Song,
+    isCurrent: Boolean,
+    isPlaying: Boolean,
+    onClick: () -> Unit
+) {
+    val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .width(154.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        ) {
+            ArtworkImage(
+                url = song.thumbnailUrl,
+                contentDescription = song.title,
+                modifier = Modifier.fillMaxSize(),
+                shape = RoundedCornerShape(10.dp),
+                iconSize = 32.dp
+            )
+            if (isCurrent) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.5f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EqualizerBars(color = extra.accent, isPlaying = isPlaying)
+                }
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = song.title,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (isCurrent) extra.accent else cs.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = song.displayArtist,
+            style = MaterialTheme.typography.bodySmall,
+            color = extra.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -720,26 +532,24 @@ private fun AlbumCard(
     modifier: Modifier = Modifier
 ) {
     val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+        modifier = modifier.clickable(onClick = onClick)
     ) {
         ArtworkImage(
             url = item.thumbnailUrl,
             contentDescription = item.title,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f)
-                .border(0.7.dp, extra.hairline, RoundedCornerShape(14.dp)),
-            shape = RoundedCornerShape(14.dp),
+                .aspectRatio(1f),
+            shape = RoundedCornerShape(10.dp),
             iconSize = 32.dp
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(7.dp))
         Text(
             text = item.title,
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onBackground,
+            color = cs.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

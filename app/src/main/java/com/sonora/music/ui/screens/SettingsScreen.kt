@@ -3,7 +3,6 @@ package com.sonora.music.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +31,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material3.Button
@@ -48,8 +47,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +63,9 @@ import com.sonora.music.domain.formatBytes
 import com.sonora.music.ui.components.ArtworkImage
 import com.sonora.music.ui.theme.LocalSonoraColors
 
+/**
+ * Clean, calm, inset-grouped Settings screen with zero border clutter.
+ */
 @Composable
 fun SettingsScreen(
     settings: UserSettings,
@@ -85,38 +85,32 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val extra = LocalSonoraColors.current
+    val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(cs.background),
         contentPadding = PaddingValues(
-            top = 10.dp,
+            top = 12.dp,
             start = 16.dp,
             end = 16.dp,
             bottom = bottomPadding.calculateBottomPadding() + 28.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "Settings",
-                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    "Theme, audio engine, equalizer & account",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = extra.textMuted
-                )
-            }
+            Text(
+                "Settings",
+                style = MaterialTheme.typography.displaySmall,
+                color = cs.onBackground
+            )
         }
 
-        // YouTube Music / Google Account Section
+        // Account
         item {
-            SettingsGroupCard(title = "YouTube Music Account") {
+            SettingsGroup(title = "Account") {
                 if (settings.isSignedIn) {
                     Row(
                         modifier = Modifier
@@ -127,23 +121,23 @@ fun SettingsScreen(
                         ArtworkImage(
                             url = settings.ytAccountAvatarUrl,
                             contentDescription = settings.ytAccountName ?: "Account",
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier.size(46.dp),
                             shape = CircleShape,
                             isArtist = true,
-                            iconSize = 26.dp
+                            iconSize = 24.dp
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = settings.ytAccountName ?: "YouTube Music",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = settings.ytAccountHandle?.takeIf { it.isNotBlank() } ?: "Connected via Google",
+                                text = settings.ytAccountHandle?.takeIf { it.isNotBlank() } ?: "Connected",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = extra.accent,
+                                color = extra.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -166,28 +160,17 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(extra.accent.copy(alpha = 0.16f).compositeOver(extra.surfaceElevated)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AccountCircle,
-                                    contentDescription = null,
-                                    tint = extra.accent,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.AccountCircle,
+                                contentDescription = null,
+                                tint = extra.accent,
+                                modifier = Modifier.size(34.dp)
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
+                                Text("YouTube Music", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "Sign in with Google",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                                )
-                                Text(
-                                    "Optional — personalize your feed & sync YouTube Music.",
+                                    "Optional — sign in for personalized picks.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = extra.textMuted
                                 )
@@ -195,103 +178,133 @@ fun SettingsScreen(
                         }
                         Button(
                             onClick = onSignInClick,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = extra.accent),
-                            modifier = Modifier.fillMaxWidth()
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = cs.onBackground,
+                                contentColor = cs.background
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Login, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Sign in to YouTube Music",
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Text("Sign in with Google", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
         }
 
-        // Appearance Section with Visual Mini Theme Previews
+        // Appearance
         item {
-            SettingsGroupCard(title = "Appearance") {
+            SettingsGroup(title = "Appearance") {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(icon = Icons.Outlined.Palette)
+                        Icon(Icons.Outlined.Palette, null, tint = extra.accent, modifier = Modifier.size(21.dp))
                         Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                "Theme",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                            )
-                            Text(
-                                "Solid opaque surfaces in every mode",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = extra.textMuted
-                            )
-                        }
+                        Text("Theme", style = MaterialTheme.typography.titleMedium)
                     }
+                    // Clean segmented control
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(cs.surfaceVariant)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         ThemeMode.entries.forEach { mode ->
                             val selected = settings.themeMode == mode
-                            ThemePreviewCard(
-                                mode = mode,
-                                selected = selected,
-                                accent = extra.accent,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onThemeModeChange(mode)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                            val label = when (mode) {
+                                ThemeMode.AMOLED -> "AMOLED"
+                                ThemeMode.DARK -> "Dark"
+                                ThemeMode.LIGHT -> "Light"
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) cs.onBackground else cs.surfaceVariant)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onThemeModeChange(mode)
+                                    }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) cs.background else cs.onBackground
+                                )
+                            }
                         }
                     }
                 }
-                HorizontalDivider(color = extra.hairline, thickness = 0.7.dp)
+                HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
                 SettingsToggleRow(
                     icon = Icons.Outlined.AutoAwesome,
-                    title = "Dynamic album accent",
-                    subtitle = "Tint controls and gradients from playing artwork",
+                    title = "Match album color",
+                    subtitle = "Subtly tint controls from playing artwork",
                     checked = settings.dynamicAccent,
                     onCheckedChange = onDynamicAccentChange
                 )
             }
         }
 
-        // Playback & Audio Section
+        // Audio & Playback
         item {
-            SettingsGroupCard(title = "Playback & Audio") {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(icon = Icons.Outlined.GraphicEq)
-                        Spacer(Modifier.width(12.dp))
+            SettingsGroup(title = "Audio & Playback") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenEqualizer)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Equalizer, null, tint = extra.accent, modifier = Modifier.size(21.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Equalizer & Bass Boost", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Streaming quality",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            text = if (settings.eqSettings.enabled) {
+                                "${settings.eqSettings.preset.label} · Bass ${settings.eqSettings.bassBoostPercent}%"
+                            } else {
+                                "Off · 5-band tone control & presets"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extra.textMuted
                         )
+                    }
+                    Text(
+                        text = if (settings.eqSettings.enabled) "ON" else "OFF",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (settings.eqSettings.enabled) extra.accent else extra.textMuted
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.ChevronRight, null, tint = extra.textMuted, modifier = Modifier.size(19.dp))
+                }
+                HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.GraphicEq, null, tint = extra.accent, modifier = Modifier.size(21.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text("Streaming quality", style = MaterialTheme.typography.titleMedium)
                     }
                     AudioQuality.entries.forEach { q ->
                         val selected = settings.audioQuality == q
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (selected) extra.accent.copy(alpha = 0.16f).compositeOver(extra.surfaceElevated)
-                                    else MaterialTheme.colorScheme.surfaceContainerLow
-                                )
-                                .border(
-                                    0.9.dp,
-                                    if (selected) extra.accent else extra.hairline,
-                                    RoundedCornerShape(12.dp)
-                                )
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onAudioQualityChange(q)
                                 }
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                .padding(start = 49.dp, end = 16.dp, top = 9.dp, bottom = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -300,107 +313,54 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                 ),
-                                color = if (selected) extra.accent else MaterialTheme.colorScheme.onBackground
+                                color = if (selected) cs.onBackground else extra.textMuted
                             )
                             if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = "Active",
-                                    tint = extra.accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Rounded.Check, "Selected", tint = extra.accent, modifier = Modifier.size(19.dp))
                             }
                         }
                     }
                 }
-                HorizontalDivider(color = extra.hairline, thickness = 0.7.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenEqualizer)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconBadge(icon = Icons.Rounded.Equalizer)
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Equalizer & Bass Boost",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                        Text(
-                            text = if (settings.eqSettings.enabled) {
-                                "${settings.eqSettings.preset.label} preset • Bass ${settings.eqSettings.bassBoostPercent}%"
-                            } else {
-                                "5-band DSP tone control, presets & bass boost"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = extra.textMuted
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (settings.eqSettings.enabled) extra.accent.copy(alpha = 0.18f).compositeOver(extra.surfaceElevated)
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .border(
-                                0.6.dp,
-                                if (settings.eqSettings.enabled) extra.accent.copy(alpha = 0.45f) else extra.hairline,
-                                CircleShape
-                            )
-                            .padding(horizontal = 9.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = if (settings.eqSettings.enabled) "ON" else "OFF",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (settings.eqSettings.enabled) extra.accent else extra.textMuted
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Rounded.ChevronRight, null, tint = extra.textMuted, modifier = Modifier.size(20.dp))
-                }
-                HorizontalDivider(color = extra.hairline, thickness = 0.7.dp)
+                HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
                 SettingsToggleRow(
                     icon = Icons.Outlined.GraphicEq,
                     title = "Skip silence",
-                    subtitle = "Automatically shorten quiet pauses between notes",
+                    subtitle = "Shorten quiet pauses between notes",
                     checked = settings.skipSilence,
                     onCheckedChange = onSkipSilenceChange
                 )
-                HorizontalDivider(color = extra.hairline, thickness = 0.7.dp)
+                HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
                 SettingsToggleRow(
                     icon = Icons.Outlined.Radio,
                     title = "Autoplay radio",
-                    subtitle = "Queue similar tracks when a single song ends",
+                    subtitle = "Keep playing similar songs automatically",
                     checked = settings.autoplayRadio,
                     onCheckedChange = onAutoplayRadioChange
                 )
             }
         }
 
-        // Storage & Privacy
+        // Storage & Data
         item {
-            SettingsGroupCard(title = "Storage & Data") {
+            SettingsGroup(title = "Storage") {
                 SettingsActionRow(
                     icon = Icons.Outlined.Storage,
                     title = "Offline downloads",
                     subtitle = "${formatBytes(downloadBytes)} used on device",
                     onClick = null
                 )
-                HorizontalDivider(color = extra.hairline, thickness = 0.7.dp)
+                HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
                 SettingsActionRow(
                     icon = Icons.Outlined.Lyrics,
                     title = "Clear lyrics cache",
-                    subtitle = "Remove saved synced lyrics from local database",
+                    subtitle = "Remove saved synced lyrics",
                     onClick = onClearLyricsCache
                 )
-                HorizontalDivider(color = extra.hairline, thickness = 0.7.dp)
+                HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
                 SettingsActionRow(
                     icon = Icons.Outlined.History,
                     title = "Clear listening history",
-                    subtitle = "Remove your recent playback entries",
+                    subtitle = "Remove recent playback entries",
                     onClick = onClearHistory
                 )
             }
@@ -408,11 +368,11 @@ fun SettingsScreen(
 
         // About
         item {
-            SettingsGroupCard(title = "About") {
+            SettingsGroup(title = "About") {
                 SettingsActionRow(
                     icon = Icons.Outlined.Code,
-                    title = "Sonora Music",
-                    subtitle = "Version ${BuildConfig.VERSION_NAME} • Open Source (MIT)",
+                    title = "Sonora",
+                    subtitle = "Version ${BuildConfig.VERSION_NAME} · Open Source (MIT)",
                     onClick = {
                         runCatching {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Ravikiranurl/Sonora"))
@@ -425,97 +385,8 @@ fun SettingsScreen(
     }
 }
 
-private data class ThemePreviewSpec(
-    val label: String,
-    val bg: Color,
-    val card: Color,
-    val bar: Color
-)
-
 @Composable
-private fun ThemePreviewCard(
-    mode: ThemeMode,
-    selected: Boolean,
-    accent: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val extra = LocalSonoraColors.current
-    val spec = when (mode) {
-        ThemeMode.AMOLED -> ThemePreviewSpec("AMOLED", Color(0xFF000000), Color(0xFF14141A), Color(0xFF2E2E3A))
-        ThemeMode.DARK -> ThemePreviewSpec("Dark", Color(0xFF0F1014), Color(0xFF1E2028), Color(0xFF393D4E))
-        ThemeMode.LIGHT -> ThemePreviewSpec("Light", Color(0xFFFAFAFC), Color(0xFFFFFFFF), Color(0xFFD6D6E2))
-    }
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (selected) accent.copy(alpha = 0.14f).compositeOver(extra.surfaceElevated)
-                else MaterialTheme.colorScheme.surfaceContainerLow
-            )
-            .border(
-                width = if (selected) 1.5.dp else 0.75.dp,
-                color = if (selected) accent else extra.hairline,
-                shape = RoundedCornerShape(14.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        // Miniature app mockup
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(spec.bg)
-                .border(0.6.dp, spec.bar, RoundedCornerShape(8.dp))
-                .padding(6.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(accent))
-                Box(modifier = Modifier.height(4.dp).width(24.dp).clip(CircleShape).background(spec.bar))
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(spec.card)
-            )
-        }
-        Text(
-            text = spec.label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = if (selected) accent else MaterialTheme.colorScheme.onBackground
-        )
-    }
-}
-
-@Composable
-private fun IconBadge(icon: ImageVector) {
-    val extra = LocalSonoraColors.current
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(extra.accent.copy(alpha = 0.14f).compositeOver(extra.surfaceElevated))
-            .border(0.5.dp, extra.accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, null, tint = extra.accent, modifier = Modifier.size(18.dp))
-    }
-}
-
-@Composable
-private fun SettingsGroupCard(
+private fun SettingsGroup(
     title: String,
     content: @Composable () -> Unit
 ) {
@@ -524,18 +395,17 @@ private fun SettingsGroupCard(
         Text(
             text = title.uppercase(),
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.9.sp
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp
             ),
             color = extra.textMuted,
-            modifier = Modifier.padding(start = 6.dp)
+            modifier = Modifier.padding(start = 4.dp)
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(extra.surfaceElevated)
-                .border(0.8.dp, extra.hairline, RoundedCornerShape(18.dp))
         ) {
             content()
         }
@@ -558,10 +428,10 @@ private fun SettingsToggleRow(
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconBadge(icon = icon)
+        Icon(icon, null, tint = extra.accent, modifier = Modifier.size(21.dp))
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium))
+            Text(title, style = MaterialTheme.typography.titleMedium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
         }
         Spacer(Modifier.width(10.dp))
@@ -585,18 +455,17 @@ private fun SettingsActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconBadge(icon = icon)
+        Icon(icon, null, tint = extra.accent, modifier = Modifier.size(21.dp))
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium))
+            Text(title, style = MaterialTheme.typography.titleMedium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
         }
         if (onClick != null) {
-            Spacer(Modifier.width(8.dp))
-            Icon(Icons.Rounded.ChevronRight, null, tint = extra.textMuted, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.ChevronRight, null, tint = extra.textMuted, modifier = Modifier.size(19.dp))
         }
     }
 }
