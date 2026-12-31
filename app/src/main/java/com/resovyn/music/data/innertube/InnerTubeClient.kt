@@ -75,11 +75,10 @@ class InnerTubeClient(
     private val ytFailedVideoIds = ConcurrentHashMap.newKeySet<String>()
     private val ytConsecutiveFailures = java.util.concurrent.atomic.AtomicInteger(0)
     private val probeClient = httpClient.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
-    private val soundCloud = SoundCloudClient(httpClient)
 
     fun invalidateStreamCache(videoId: String, failedUrl: String? = null) {
         streamCache.keys.removeIf { it.startsWith("${videoId}_") }
@@ -90,16 +89,14 @@ class InnerTubeClient(
     }
 
     /**
-     * Records a real ExoPlayer HTTP failure (e.g. 403/401/410) for a YouTube stream
-     * so retries skip YouTube for that track and fall through to SoundCloud cleanly.
+     * Records a real ExoPlayer HTTP failure for a YouTube stream so retries rotate to the
+     * next YouTube Music client profile or HLS manifest (never switching to another platform
+     * or a different-language cover).
      */
     fun markYouTubePlaybackFailed(videoId: String) {
         if (videoId.isBlank()) return
-        ytFailedVideoIds.add(videoId)
         streamCache.keys.removeIf { it.startsWith("${videoId}_") }
-        if (ytConsecutiveFailures.incrementAndGet() >= 3) {
-            ytBlockedUntilMs = System.currentTimeMillis() + CIRCUIT_BREAKER_COOLDOWN_MS
-        }
+        ytConsecutiveFailures.incrementAndGet()
     }
 
     fun resetCircuitBreaker() {
@@ -909,60 +906,95 @@ class InnerTubeClient(
         }
 
         val errors = mutableListOf<String>()
+        val vd = ensureVisitorData()
+        var needsAuthRetry = false
+        var bestUnprobedFallback: ResolvedStream? = null
 
-        // Primary: YouTube Music InnerTube (VISIONOS 1.02 first — uncapped, exact videoId & original language!)
-        // Half-open recovery: allow probing again once cooldown expires.
-        val allowYouTube = now >= ytBlockedUntilMs && videoId !in ytFailedVideoIds
-        if (allowYouTube) {
-            val vd = ensureVisitorData()
-            var gotYt = false
-            var sawHttpRejection = false
-            for (profile in PLAYER_PROFILES) {
-                try {
-                    val stream = fetchStreamWithProfile(videoId, profile, quality, vd, excludedUrls)
-                    if (stream != null) {
+        // YouTube Music ONLY — try every InnerTube client profile in priority order.
+        for (profile in PLAYER_PROFILES) {
+            try {
+                val attempt = fetchStreamWithProfile(
+                    videoId = videoId,
+                    profile = profile,
+                    quality = quality,
+                    visitorId = vd,
+                    excludedUrls = excludedUrls,
+                    useAuth = false
+                )
+                when {
+                    attempt.stream != null -> {
                         ytConsecutiveFailures.set(0)
                         ytBlockedUntilMs = 0L
-                        gotYt = true
-                        streamCache[cacheKey] = stream
-                        return@withContext stream
-                    } else {
-                        sawHttpRejection = true
+                        streamCache[cacheKey] = attempt.stream
+                        return@withContext attempt.stream
                     }
-                } catch (e: java.io.IOException) {
-                    // Transient network drop shouldn't trip the YouTube circuit breaker
-                    errors.add("${profile.clientName}: ${e.message}")
-                } catch (e: Exception) {
-                    sawHttpRejection = true
-                    errors.add("${profile.clientName}: ${e.message}")
+                    attempt.needsAuth -> needsAuthRetry = true
+                    attempt.unprobedFallback != null && bestUnprobedFallback == null -> {
+                        bestUnprobedFallback = attempt.unprobedFallback
+                    }
                 }
-            }
-            if (!gotYt && sawHttpRejection) {
-                if (ytConsecutiveFailures.incrementAndGet() >= 3) {
-                    ytBlockedUntilMs = now + CIRCUIT_BREAKER_COOLDOWN_MS
-                }
-            }
-        }
-
-        // Fallback if YouTube clients fail: SoundCloud (with cover/foreign-language penalty)
-        if (title.isNotBlank()) {
-            try {
-                val scStream = soundCloud.resolveStream(title, artist, durationMs, excludedUrls)
-                if (scStream != null) {
-                    streamCache[cacheKey] = scStream
-                    return@withContext scStream
-                }
+                attempt.error?.let { errors.add("${profile.clientName}: $it") }
             } catch (e: Exception) {
-                errors.add("SoundCloud: ${e.message}")
+                errors.add("${profile.clientName}: ${e.message}")
             }
         }
 
-        // If every excluded URL exhausted all tiers, clear the blacklist once so user can retry cleanly
+        // Retry with user's Google/YouTube Music session cookie for age-restricted or login-gated tracks
+        if (needsAuthRetry && YouTubeAuth.hasValidSession(authCookie)) {
+            for (profile in PLAYER_PROFILES.take(2)) {
+                try {
+                    val attempt = fetchStreamWithProfile(
+                        videoId = videoId,
+                        profile = profile,
+                        quality = quality,
+                        visitorId = vd,
+                        excludedUrls = excludedUrls,
+                        useAuth = true
+                    )
+                    if (attempt.stream != null) {
+                        streamCache[cacheKey] = attempt.stream
+                        return@withContext attempt.stream
+                    }
+                } catch (e: Exception) {
+                    errors.add("${profile.clientName}(auth): ${e.message}")
+                }
+            }
+        }
+
+        // If probes timed out transiently (not 403), hand ExoPlayer our best original-language URL directly
+        if (bestUnprobedFallback != null && bestUnprobedFallback.url !in excludedUrls) {
+            streamCache[cacheKey] = bestUnprobedFallback
+            return@withContext bestUnprobedFallback
+        }
+
+        // Clear blacklist once if every URL was exhausted so user can cleanly retry
         if (excludedUrls.isNotEmpty() || videoId in ytFailedVideoIds) {
             failedUrlsByVideo.remove(videoId)
             ytFailedVideoIds.remove(videoId)
         }
-        throw IllegalStateException("Unable to resolve playable audio stream for $videoId (${errors.take(3).joinToString("; ")})")
+        throw IllegalStateException("Unable to play YouTube Music track $videoId (${errors.take(3).joinToString("; ")})")
+    }
+
+    /**
+     * Strictly matches a Spotify track (title + artist + duration) to its original song on
+     * YouTube Music, strongly penalizing covers, remixes, slowed edits, karaoke, or dubbed versions.
+     */
+    suspend fun matchOriginalYouTubeSong(
+        title: String,
+        artist: String,
+        durationMs: Long,
+        fallbackThumbnail: String? = null
+    ): Song? = withContext(Dispatchers.IO) {
+        val cleanTitle = title.trim()
+        val primaryArtist = artist.substringBefore(",").substringBefore("&").trim()
+        val query = "$cleanTitle $primaryArtist".trim()
+        if (query.isBlank()) return@withContext null
+        val results = runCatching { search(query, SearchFilter.SONGS) }.getOrNull() ?: return@withContext null
+        val picked = pickBestOriginalMatch(results.songs, cleanTitle, artist, durationMs) ?: return@withContext null
+        picked.copy(
+            durationMs = if (picked.durationMs > 0L) picked.durationMs else durationMs,
+            thumbnailUrl = picked.thumbnailUrl ?: fallbackThumbnail
+        )
     }
 
     private fun extractLoudnessDb(root: JsonObject): Double? {
@@ -972,13 +1004,21 @@ class InnerTubeClient(
         return raw?.contentOrNull?.toDoubleOrNull()
     }
 
+    private data class StreamAttempt(
+        val stream: ResolvedStream? = null,
+        val unprobedFallback: ResolvedStream? = null,
+        val needsAuth: Boolean = false,
+        val error: String? = null
+    )
+
     private fun fetchStreamWithProfile(
         videoId: String,
         profile: ClientProfile,
         quality: AudioQuality,
         visitorId: String?,
-        excludedUrls: Set<String>
-    ): ResolvedStream? {
+        excludedUrls: Set<String>,
+        useAuth: Boolean
+    ): StreamAttempt {
         val deviceCountry = java.util.Locale.getDefault().country
             .takeIf { it.length == 2 }?.uppercase() ?: "IN"
 
@@ -1003,25 +1043,42 @@ class InnerTubeClient(
             put("racyCheckOk", true)
         }
 
+        val cookie = if (useAuth) authCookie else null
+        val authHeader = if (useAuth) YouTubeAuth.buildAuthorizationHeader(cookie, profile.baseUrl) else null
+
         val request = Request.Builder()
             .url("${profile.baseUrl}/youtubei/v1/player?prettyPrint=false")
             .post(body.toString().toRequestBody(jsonMediaType))
             .header("User-Agent", profile.userAgent)
             .header("X-YouTube-Client-Name", profile.clientId)
             .header("X-YouTube-Client-Version", profile.clientVersion)
-            .apply { visitorId?.let { header("X-Goog-Visitor-Id", it) } }
+            .apply {
+                visitorId?.let { header("X-Goog-Visitor-Id", it) }
+                if (!cookie.isNullOrBlank() && !authHeader.isNullOrBlank()) {
+                    header("Cookie", cookie)
+                    header("Authorization", authHeader)
+                    header("X-Goog-AuthUser", "0")
+                }
+            }
             .build()
 
         httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
+            if (!response.isSuccessful) return StreamAttempt(error = "HTTP ${response.code}")
             val text = response.body?.string().orEmpty()
             val root = json.parseToJsonElement(text).jsonObject
-            val status = root.obj("playabilityStatus")?.str("status")
-            if (status != null && status != "OK") return null
+            val playability = root.obj("playabilityStatus")
+            val status = playability?.str("status")
+            if (status != null && status != "OK") {
+                val reason = playability.str("reason").orEmpty()
+                val needsAuth = status == "LOGIN_REQUIRED" || status == "AGE_CHECK_REQUIRED" ||
+                    reason.contains("Sign in", ignoreCase = true)
+                return StreamAttempt(needsAuth = needsAuth, error = "$status $reason".trim())
+            }
 
             val loudnessDb = extractLoudnessDb(root)
-            val streamingData = root.obj("streamingData") ?: return null
+            val streamingData = root.obj("streamingData") ?: return StreamAttempt(error = "No streamingData")
             val expiresInSec = streamingData.str("expiresInSeconds")?.toLongOrNull() ?: 18_000L
+            val expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L
             val adaptiveFormats = streamingData.arr("adaptiveFormats").orEmpty()
             val progressiveFormats = streamingData.arr("formats").orEmpty()
 
@@ -1033,7 +1090,24 @@ class InnerTubeClient(
                 if (url.isBlank() || url in excludedUrls) return@mapNotNull null
                 val bitrate = f.int("bitrate") ?: f.int("averageBitrate") ?: 0
                 val contentLength = f.str("contentLength")?.toLongOrNull() ?: -1L
-                AudioCandidate(url = url, mimeType = mime, bitrate = bitrate, contentLength = contentLength)
+                val audioTrack = f.obj("audioTrack")
+                val isDefault = audioTrack?.bool("audioIsDefault") ?: true
+                val isAutoDubbed = audioTrack?.bool("isAutoDubbed") ?: false
+                val trackId = audioTrack?.str("id").orEmpty()
+                val displayName = audioTrack?.str("displayName").orEmpty()
+                val isOriginal = audioTrack == null ||
+                    displayName.contains("original", ignoreCase = true) ||
+                    trackId.endsWith(".4") ||
+                    (isDefault && !isAutoDubbed)
+                AudioCandidate(
+                    url = url,
+                    mimeType = mime,
+                    bitrate = bitrate,
+                    contentLength = contentLength,
+                    isOriginalTrack = isOriginal,
+                    isAutoDubbed = isAutoDubbed,
+                    isDefaultTrack = isDefault
+                )
             }
 
             // Fallback to progressive formats (audio+video MP4) if audio-only is absent
@@ -1045,67 +1119,113 @@ class InnerTubeClient(
                     if (url.isBlank() || url in excludedUrls) return@mapNotNull null
                     val bitrate = f.int("bitrate") ?: f.int("averageBitrate") ?: 0
                     val contentLength = f.str("contentLength")?.toLongOrNull() ?: -1L
-                    AudioCandidate(url = url, mimeType = mime, bitrate = bitrate, contentLength = contentLength)
+                    AudioCandidate(
+                        url = url,
+                        mimeType = mime,
+                        bitrate = bitrate,
+                        contentLength = contentLength,
+                        isOriginalTrack = true,
+                        isAutoDubbed = false,
+                        isDefaultTrack = true
+                    )
                 }
             }
 
             val allOrdered = orderCandidates(audioCandidates.ifEmpty { fallbackCandidates }, quality)
-            for (picked in allOrdered.take(3)) {
-                // Probe 2 bytes past the 1 MiB mark to detect YouTube 1 MiB / PoToken HTTP 403 caps
-                // without downloading the start of the entire stream.
-                if (verifyPlayableCandidate(picked, profile.userAgent)) {
-                    return ResolvedStream(
-                        url = picked.url,
-                        mimeType = picked.mimeType.substringBefore(";"),
-                        bitrate = picked.bitrate,
-                        contentLength = picked.contentLength,
-                        userAgent = profile.userAgent,
-                        expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L,
-                        sourceLabel = "YouTube",
-                        loudnessDb = loudnessDb
+            var timeoutFallback: ResolvedStream? = null
+
+            for (picked in allOrdered.take(4)) {
+                val probe = verifyPlayableUrl(picked.url, profile.userAgent, rangeHeader = "bytes=0-")
+                val resolved = ResolvedStream(
+                    url = picked.url,
+                    mimeType = picked.mimeType.substringBefore(";"),
+                    bitrate = picked.bitrate,
+                    contentLength = picked.contentLength,
+                    userAgent = profile.userAgent,
+                    expiresAtMs = expiresAtMs,
+                    sourceLabel = "YouTube Music",
+                    loudnessDb = loudnessDb
+                )
+                if (probe == ProbeResult.OK) {
+                    return StreamAttempt(stream = resolved)
+                } else if (probe == ProbeResult.TIMEOUT && timeoutFallback == null) {
+                    timeoutFallback = resolved
+                }
+            }
+
+            // Also support YouTube's HLS manifest URL when direct adaptive URLs are rejected
+            val hlsUrl = streamingData.str("hlsManifestUrl")
+            if (!hlsUrl.isNullOrBlank() && hlsUrl !in excludedUrls) {
+                val hlsProbe = verifyPlayableUrl(hlsUrl, profile.userAgent, rangeHeader = "bytes=0-1024")
+                if (hlsProbe == ProbeResult.OK) {
+                    return StreamAttempt(
+                        stream = ResolvedStream(
+                            url = hlsUrl,
+                            mimeType = "application/x-mpegURL",
+                            bitrate = 128_000,
+                            contentLength = -1L,
+                            userAgent = profile.userAgent,
+                            expiresAtMs = expiresAtMs,
+                            sourceLabel = "YouTube Music",
+                            isHls = true,
+                            loudnessDb = loudnessDb
+                        )
                     )
                 }
             }
-            return null
+
+            return StreamAttempt(unprobedFallback = timeoutFallback, error = "No playable format")
         }
     }
 
+    private enum class ProbeResult { OK, REJECTED, TIMEOUT }
+
     private fun verifyPlayableCandidate(candidate: AudioCandidate, userAgent: String): Boolean {
-        val range = if (candidate.contentLength > 1_048_578L) {
-            "bytes=1048576-1048577"
-        } else {
-            "bytes=0-1024"
-        }
-        return verifyPlayableUrl(candidate.url, userAgent, rangeHeader = range)
+        return verifyPlayableUrl(candidate.url, userAgent, rangeHeader = "bytes=0-") == ProbeResult.OK
     }
 
     private fun verifyPlayableUrl(
         url: String,
         userAgent: String,
-        rangeHeader: String = "bytes=0-1024"
-    ): Boolean = runCatching {
-        val req = Request.Builder()
-            .url(url)
-            .get()
-            .header("User-Agent", userAgent)
-            .header("Range", rangeHeader)
-            .build()
-        probeClient.newCall(req).execute().use { resp ->
-            val ct = resp.header("Content-Type").orEmpty()
-            (resp.code == 200 || resp.code == 206) && !ct.contains("text/html", ignoreCase = true)
+        rangeHeader: String = "bytes=0-"
+    ): ProbeResult {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", userAgent)
+                .header("Range", rangeHeader)
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                val ct = resp.header("Content-Type").orEmpty()
+                if ((resp.code == 200 || resp.code == 206) && !ct.contains("text/html", ignoreCase = true)) {
+                    ProbeResult.OK
+                } else {
+                    ProbeResult.REJECTED
+                }
+            }
+        } catch (_: java.io.IOException) {
+            ProbeResult.TIMEOUT
+        } catch (_: Exception) {
+            ProbeResult.REJECTED
         }
-    }.getOrDefault(false)
+    }
 
     private fun orderCandidates(candidates: List<AudioCandidate>, quality: AudioQuality): List<AudioCandidate> {
         val targetBps = quality.targetBitrateKbps * 1000
-        return when (quality) {
-            AudioQuality.LOW -> candidates.sortedBy { it.bitrate }
-            AudioQuality.MEDIUM -> candidates.sortedBy { kotlin.math.abs(it.bitrate - targetBps) }
-            AudioQuality.HIGH -> candidates.sortedWith(
-                compareByDescending<AudioCandidate> { it.mimeType.contains("mp4", ignoreCase = true) || it.mimeType.contains("opus", ignoreCase = true) }
-                    .thenByDescending { it.bitrate }
-            )
+        // ALWAYS prefer original, non-auto-dubbed, default language audio track first!
+        val baseComparator = compareByDescending<AudioCandidate> { it.isOriginalTrack }
+            .thenByDescending { !it.isAutoDubbed }
+            .thenByDescending { it.isDefaultTrack }
+
+        val qualityComparator = when (quality) {
+            AudioQuality.LOW -> baseComparator.thenBy { it.bitrate }
+            AudioQuality.MEDIUM -> baseComparator.thenBy { kotlin.math.abs(it.bitrate - targetBps) }
+            AudioQuality.HIGH -> baseComparator
+                .thenByDescending { it.mimeType.contains("mp4", ignoreCase = true) || it.mimeType.contains("opus", ignoreCase = true) }
+                .thenByDescending { it.bitrate }
         }
+        return candidates.sortedWith(qualityComparator)
     }
 
     private sealed class ClassifiedItem {
@@ -1322,7 +1442,10 @@ class InnerTubeClient(
         val url: String,
         val mimeType: String,
         val bitrate: Int,
-        val contentLength: Long
+        val contentLength: Long,
+        val isOriginalTrack: Boolean = true,
+        val isAutoDubbed: Boolean = false,
+        val isDefaultTrack: Boolean = true
     )
 
     private data class ClientProfile(
@@ -1339,7 +1462,6 @@ class InnerTubeClient(
     )
 
     companion object {
-        private const val CIRCUIT_BREAKER_COOLDOWN_MS = 2 * 60_000L
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
 
@@ -1349,12 +1471,70 @@ class InnerTubeClient(
             Regex("(?:youtube\\.com|music\\.youtube\\.com)/shorts/([A-Za-z0-9_-]{11})")
         )
 
+        private val UNWANTED_VARIANT_TOKENS = listOf(
+            "cover", "karaoke", "remix", "slowed", "reverb", "8d", "nightcore",
+            "instrumental", "tribute", "dubbed", "sped up", "parody", "reaction",
+            "hindi version", "tamil version", "telugu version", "spanish version",
+            "japanese version", "english version", "malayalam version", "kannada version"
+        )
+
         fun extractVideoIdFromUrl(input: String?): String? {
             if (input.isNullOrBlank()) return null
             for (pattern in YT_URL_PATTERNS) {
                 pattern.find(input)?.groupValues?.getOrNull(1)?.let { return it }
             }
             return null
+        }
+
+        /**
+         * Scores YouTube Music search candidates to find the exact original recording matching
+         * a Spotify track (title, artist, duration), penalizing covers, remixes, and dubs.
+         */
+        internal fun pickBestOriginalMatch(
+            candidates: List<Song>,
+            targetTitle: String,
+            targetArtist: String,
+            targetDurationMs: Long
+        ): Song? {
+            if (candidates.isEmpty()) return null
+            val tTitle = targetTitle.lowercase().trim()
+            val tArtists = targetArtist.split(",", "&", " x ").map { it.lowercase().trim() }.filter { it.isNotBlank() }
+            val primaryArtist = tArtists.firstOrNull().orEmpty()
+
+            return candidates.maxByOrNull { c ->
+                var score = 0.0
+                val cTitle = c.title.lowercase().trim()
+                val cArtist = c.artist.lowercase().trim()
+
+                if (cTitle == tTitle) score += 60.0
+                else if (cTitle.contains(tTitle) || tTitle.contains(cTitle)) score += 32.0
+
+                if (primaryArtist.isNotEmpty()) {
+                    if (cArtist == primaryArtist || tArtists.any { cArtist == it }) score += 40.0
+                    else if (tArtists.any { cArtist.contains(it) || it.contains(cArtist) }) score += 24.0
+                    else if (cTitle.contains(primaryArtist)) score += 12.0
+                }
+
+                // Strongly penalize unwanted covers/remixes/wrong-language dubs unless requested
+                for (token in UNWANTED_VARIANT_TOKENS) {
+                    if (token in cTitle && token !in tTitle) {
+                        score -= 45.0
+                    }
+                }
+
+                if (targetDurationMs > 0L && c.durationMs > 0L) {
+                    val diffSec = kotlin.math.abs(c.durationMs - targetDurationMs) / 1000.0
+                    score += when {
+                        diffSec <= 2.0 -> 35.0
+                        diffSec <= 5.0 -> 24.0
+                        diffSec <= 12.0 -> 10.0
+                        diffSec > 25.0 -> -40.0
+                        else -> -12.0
+                    }
+                }
+
+                score
+            }
         }
 
         private val PLAYER_PROFILES = listOf(
@@ -1382,16 +1562,6 @@ class InnerTubeClient(
                 osVersion = "12L"
             ),
             ClientProfile(
-                clientName = "ANDROID",
-                clientId = "3",
-                clientVersion = "20.10.38",
-                baseUrl = "https://www.youtube.com",
-                userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
-                androidSdkVersion = 34,
-                osName = "Android",
-                osVersion = "14"
-            ),
-            ClientProfile(
                 clientName = "IOS",
                 clientId = "5",
                 clientVersion = "20.03.02",
@@ -1401,6 +1571,16 @@ class InnerTubeClient(
                 deviceModel = "iPhone16,2",
                 osName = "iPhone",
                 osVersion = "18.2.22C152"
+            ),
+            ClientProfile(
+                clientName = "ANDROID",
+                clientId = "3",
+                clientVersion = "20.10.38",
+                baseUrl = "https://www.youtube.com",
+                userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+                androidSdkVersion = 34,
+                osName = "Android",
+                osVersion = "14"
             )
         )
     }
@@ -1412,3 +1592,4 @@ private fun JsonObject.arr(key: String): JsonArray? = this[key] as? JsonArray
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
 private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
+private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()

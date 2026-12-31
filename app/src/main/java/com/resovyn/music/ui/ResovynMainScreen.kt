@@ -104,6 +104,7 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
     val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
     val localSongs by viewModel.localSongs.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val isImportingSpotify by viewModel.isImportingSpotify.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -117,6 +118,7 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
     var showingLogin by remember { mutableStateOf(false) }
     var showEqSheet by remember { mutableStateOf(false) }
     var showFeedbackSheet by remember { mutableStateOf(false) }
+    var showSpotifyImportDialog by remember { mutableStateOf(false) }
     var lastDetailRequest by remember { mutableStateOf<Pair<String, DetailType>?>(null) }
     var playerExpanded by remember { mutableStateOf(false) }
 
@@ -349,11 +351,13 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                                 currentSongId = playerState.currentSong?.id,
                                 isPlaying = playerState.isPlaying,
                                 downloadedIds = downloadedIds,
+                                isImportingSpotify = isImportingSpotify,
                                 bottomPadding = contentBottomPadding,
                                 onCreatePlaylist = {
                                     pendingSongForNewPlaylist = null
                                     showCreatePlaylistDialog = true
                                 },
+                                onImportSpotify = { showSpotifyImportDialog = true },
                                 onOpenLiked = {
                                     lastDetailRequest = null
                                     showingDetail = true
@@ -512,6 +516,51 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                 viewModel.createPlaylist(name, desc, pendingSongForNewPlaylist)
                 showCreatePlaylistDialog = false
                 pendingSongForNewPlaylist = null
+            }
+        )
+    }
+
+    if (showSpotifyImportDialog) {
+        var spotifyUrlInput by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSpotifyImportDialog = false },
+            title = { Text("Import Spotify list") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Paste a public Spotify playlist, album, or track link. Every song is matched to its original YouTube Music track.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalResovynColors.current.textMuted
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = spotifyUrlInput,
+                        onValueChange = { spotifyUrlInput = it },
+                        singleLine = true,
+                        placeholder = { Text("https://open.spotify.com/playlist/...") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = spotifyUrlInput.isNotBlank(),
+                    onClick = {
+                        val url = spotifyUrlInput.trim()
+                        showSpotifyImportDialog = false
+                        viewModel.importSpotifyList(url) { playlistId ->
+                            lastDetailRequest = null
+                            showingDetail = true
+                            viewModel.openUserPlaylistDetail(playlistId)
+                        }
+                    }
+                ) {
+                    Text("Import", color = LocalResovynColors.current.accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showSpotifyImportDialog = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }

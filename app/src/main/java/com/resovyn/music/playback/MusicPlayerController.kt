@@ -747,7 +747,7 @@ class MusicPlayerController(
     }
 
     companion object {
-        private const val MAX_AUTO_RETRIES = 2
+        private const val MAX_AUTO_RETRIES = 3
         const val MAX_PERSISTED_QUEUE = 50
 
         /**

@@ -15,6 +15,8 @@ import com.resovyn.music.data.local.LocalMusicRepository
 import com.resovyn.music.data.lyrics.LyricsClient
 import com.resovyn.music.data.prefs.AppPreferences
 import com.resovyn.music.data.prefs.UserSettings
+import com.resovyn.music.data.spotify.SpotifyClient
+import com.resovyn.music.data.spotify.SpotifyEntityType
 import com.resovyn.music.domain.AudioQuality
 import com.resovyn.music.domain.DetailPageData
 import com.resovyn.music.domain.DownloadInfo
@@ -24,10 +26,24 @@ import com.resovyn.music.domain.SearchFilter
 import com.resovyn.music.domain.SearchResults
 import com.resovyn.music.domain.Song
 import com.resovyn.music.domain.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
+
+data class SpotifyImportSummary(
+    val playlistId: String,
+    val title: String,
+    val totalTracks: Int,
+    val matchedTracks: Int,
+    val singleSong: Song? = null
+)
 
 class MusicRepository(
     private val db: ResovynDatabase,
@@ -35,7 +51,8 @@ class MusicRepository(
     private val lyricsClient: LyricsClient,
     private val localMusicRepo: LocalMusicRepository,
     val downloadManager: OfflineDownloadManager,
-    private val prefs: AppPreferences
+    private val prefs: AppPreferences,
+    private val spotifyClient: SpotifyClient = SpotifyClient()
 ) {
     val settings: Flow<UserSettings> = prefs.settings
 
@@ -60,6 +77,76 @@ class MusicRepository(
     suspend fun fetchAccountPlaylists(): List<PlaylistSummary> = innerTube.fetchAccountPlaylists()
     suspend fun fetchLyrics(song: Song): LyricsResult = lyricsClient.getLyrics(song)
     suspend fun scanLocalAudio(): List<Song> = localMusicRepo.scanDeviceAudio()
+
+    /**
+     * Imports a public Spotify playlist, album, or track by matching each entry to its exact
+     * original YouTube Music song and saving lists directly into Room under `spotify_<id>`.
+     */
+    suspend fun importSpotifyLink(rawUrlOrUri: String): SpotifyImportSummary = coroutineScope {
+        val list = spotifyClient.fetchList(rawUrlOrUri)
+        if (list.tracks.isEmpty()) {
+            throw IllegalStateException("No tracks found in \"${list.title}\". Make sure the Spotify list is public.")
+        }
+
+        if (list.ref.type == SpotifyEntityType.TRACK) {
+            val t = list.tracks.first()
+            val matched = innerTube.matchOriginalYouTubeSong(t.title, t.artist, t.durationMs, t.thumbnailUrl)
+                ?: throw IllegalStateException("Couldn't find original YouTube Music version of \"${t.title}\".")
+            return@coroutineScope SpotifyImportSummary(
+                playlistId = "",
+                title = matched.title,
+                totalTracks = 1,
+                matchedTracks = 1,
+                singleSong = matched
+            )
+        }
+
+        val sem = Semaphore(3)
+        val matchedSongs = list.tracks.mapIndexed { idx, track ->
+            async(Dispatchers.IO) {
+                sem.withPermit {
+                    idx to runCatching {
+                        innerTube.matchOriginalYouTubeSong(
+                            title = track.title,
+                            artist = track.artist,
+                            durationMs = track.durationMs,
+                            fallbackThumbnail = track.thumbnailUrl
+                        )
+                    }.getOrNull()
+                }
+            }
+        }.awaitAll()
+            .sortedBy { it.first }
+            .mapNotNull { it.second }
+
+        if (matchedSongs.isEmpty()) {
+            throw IllegalStateException("Couldn't match tracks from \"${list.title}\" on YouTube Music.")
+        }
+
+        val playlistId = "spotify_${list.ref.type.pathSegment}_${list.ref.id}"
+        db.playlistDao().insertPlaylist(
+            PlaylistEntity(
+                id = playlistId,
+                name = list.title,
+                description = "Imported from Spotify (${matchedSongs.size}/${list.tracks.size} matched)",
+                thumbnailUrl = list.thumbnailUrl,
+                isRemote = true
+            )
+        )
+        matchedSongs.forEachIndexed { pos, song ->
+            db.songDao().upsertPreservingState(SongEntity.fromDomain(song))
+            db.playlistDao().addSongToPlaylist(
+                PlaylistSongCrossRef(playlistId = playlistId, songId = song.id, position = pos)
+            )
+        }
+
+        SpotifyImportSummary(
+            playlistId = playlistId,
+            title = list.title,
+            totalTracks = list.tracks.size,
+            matchedTracks = matchedSongs.size
+        )
+    }
 
     suspend fun recordPlay(song: Song) {
         val now = System.currentTimeMillis()

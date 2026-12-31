@@ -23,7 +23,7 @@ import com.resovyn.music.ui.ResovynViewModel
 import com.resovyn.music.ui.theme.ResovynTheme
 
 class MainActivity : ComponentActivity() {
-    private var pendingDeepLinkText: String? = null
+    private val pendingDeepLinkFlow = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        pendingDeepLinkText = extractIncomingLink(intent)
+        pendingDeepLinkFlow.value = extractIncomingLink(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -44,11 +44,12 @@ class MainActivity : ComponentActivity() {
             val settings by vm.settings.collectAsStateWithLifecycle()
             val accent by vm.accentColor.collectAsStateWithLifecycle()
             val isPlaying by vm.isCurrentlyPlaying.collectAsStateWithLifecycle()
+            val incomingLink by pendingDeepLinkFlow.collectAsStateWithLifecycle()
 
-            // Handle incoming YouTube / YouTube Music links & share intents
-            LaunchedEffect(Unit) {
-                pendingDeepLinkText?.let { text ->
-                    pendingDeepLinkText = null
+            // Handle incoming YouTube Music & Spotify links / share intents
+            LaunchedEffect(incomingLink) {
+                incomingLink?.let { text ->
+                    pendingDeepLinkFlow.value = null
                     vm.handleIncomingLink(text)
                 }
             }
@@ -98,20 +99,8 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val link = extractIncomingLink(intent) ?: return
-        // Forward to existing ViewModel via Activity recreation-safe singleton lookup
-        (application as? ResovynApp)?.let { app ->
-            val videoId = com.resovyn.music.data.innertube.InnerTubeClient.extractVideoIdFromUrl(link)
-            if (!videoId.isNullOrBlank()) {
-                app.playerController.playSong(
-                    com.resovyn.music.domain.Song(
-                        id = videoId,
-                        title = "YouTube Track",
-                        artist = "Loading..."
-                    ),
-                    sourceLabel = "Shared Link"
-                )
-            }
+        extractIncomingLink(intent)?.let { link ->
+            pendingDeepLinkFlow.value = link
         }
     }
 

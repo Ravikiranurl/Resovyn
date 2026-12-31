@@ -15,6 +15,7 @@ import com.resovyn.music.data.innertube.InnerTubeClient
 import com.resovyn.music.data.local.LocalMusicRepository
 import com.resovyn.music.data.lyrics.LyricsClient
 import com.resovyn.music.data.prefs.AppPreferences
+import com.resovyn.music.data.spotify.SpotifyClient
 import com.resovyn.music.playback.MusicPlayerController
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -61,6 +62,7 @@ class ResovynApp : Application(), SingletonImageLoader.Factory {
             sharedHttpClient = sharedHttpClient
         )
         val prefs = AppPreferences(this)
+        val spotifyClient = SpotifyClient(sharedHttpClient)
 
         repository = MusicRepository(
             db = database,
@@ -68,7 +70,8 @@ class ResovynApp : Application(), SingletonImageLoader.Factory {
             lyricsClient = lyricsClient,
             localMusicRepo = localMusicRepo,
             downloadManager = downloadManager,
-            prefs = prefs
+            prefs = prefs,
+            spotifyClient = spotifyClient
         )
         playerController = MusicPlayerController(this, repository)
     }

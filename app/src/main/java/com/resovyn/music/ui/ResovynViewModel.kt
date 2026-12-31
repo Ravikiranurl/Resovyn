@@ -173,6 +173,9 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _isImportingSpotify = MutableStateFlow(false)
+    val isImportingSpotify: StateFlow<Boolean> = _isImportingSpotify.asStateFlow()
+
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
     private var detailObserveJob: Job? = null
@@ -321,16 +324,43 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun handleIncomingLink(rawText: String) {
+    fun handleIncomingLink(rawText: String, onOpenPlaylist: ((String) -> Unit)? = null) {
+        if (com.resovyn.music.data.spotify.SpotifyClient.containsSpotifyLink(rawText)) {
+            importSpotifyList(rawText, onOpenPlaylist)
+            return
+        }
         val videoId = InnerTubeClient.extractVideoIdFromUrl(rawText) ?: return
         viewModelScope.launch {
             val quickSong = Song(
                 id = videoId,
-                title = "Shared Track",
+                title = "YouTube Music Track",
                 artist = "YouTube Music"
             )
             player.playSong(quickSong, sourceLabel = "Shared Link", loadRadio = true)
-            showToast("Playing shared link...")
+            showToast("Playing YouTube Music link...")
+        }
+    }
+
+    fun importSpotifyList(rawUrlOrUri: String, onOpenPlaylist: ((String) -> Unit)? = null) {
+        if (_isImportingSpotify.value) return
+        viewModelScope.launch {
+            _isImportingSpotify.value = true
+            showToast("Importing Spotify list on YouTube Music...")
+            runCatching { repo.importSpotifyLink(rawUrlOrUri) }
+                .onSuccess { summary ->
+                    _isImportingSpotify.value = false
+                    if (summary.singleSong != null) {
+                        player.playSong(summary.singleSong, sourceLabel = "Spotify Track")
+                        showToast("Playing \"${summary.singleSong.title}\" via YouTube Music")
+                    } else {
+                        showToast("Imported \"${summary.title}\" (${summary.matchedTracks}/${summary.totalTracks} songs)")
+                        onOpenPlaylist?.invoke(summary.playlistId)
+                    }
+                }
+                .onFailure { err ->
+                    _isImportingSpotify.value = false
+                    showToast(err.message ?: "Couldn't import Spotify link")
+                }
         }
     }
 

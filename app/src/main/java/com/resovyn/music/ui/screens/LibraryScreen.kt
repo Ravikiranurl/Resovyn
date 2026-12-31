@@ -30,11 +30,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,8 +78,7 @@ private enum class LibraryTab(val label: String) {
 }
 
 /**
- * Effortless Apple-Music-style Library: clean list rows with crisp icons, counts, and chevrons.
- * Takes half a second to understand.
+ * Effortless Library with YouTube Music & Spotify Lists support.
  */
 @Composable
 fun LibraryScreen(
@@ -89,8 +90,10 @@ fun LibraryScreen(
     currentSongId: String?,
     isPlaying: Boolean,
     downloadedIds: Set<String>,
+    isImportingSpotify: Boolean,
     bottomPadding: PaddingValues,
     onCreatePlaylist: () -> Unit,
+    onImportSpotify: () -> Unit,
     onOpenLiked: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenPlaylist: (String) -> Unit,
@@ -104,6 +107,8 @@ fun LibraryScreen(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableStateOf(LibraryTab.OVERVIEW) }
+
+    val spotifyPlaylists = remember(playlists) { playlists.filter { it.id.startsWith("spotify_") } }
 
     BackHandler(enabled = activeTab != LibraryTab.OVERVIEW) {
         activeTab = LibraryTab.OVERVIEW
@@ -152,7 +157,7 @@ fun LibraryScreen(
                     .fillMaxWidth()
                     .padding(
                         start = if (activeTab == LibraryTab.OVERVIEW) 16.dp else 6.dp,
-                        end = 8.dp,
+                        end = 12.dp,
                         bottom = 8.dp
                     ),
                 verticalAlignment = Alignment.CenterVertically,
@@ -171,19 +176,46 @@ fun LibraryScreen(
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(extra.accent.copy(alpha = 0.16f))
-                        .waterDropBounce(pressedScale = 0.90f, rippleColor = extra.accent) {
-                            onCreatePlaylist()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(extra.surfaceContainerHigh)
+                            .clickable(enabled = !isImportingSpotify, onClick = onImportSpotify)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isImportingSpotify) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = extra.accent
+                            )
+                        } else {
+                            Icon(Icons.Rounded.CloudDownload, null, tint = extra.accent, modifier = Modifier.size(17.dp))
                         }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Add, null, tint = extra.accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("New", color = extra.accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Spotify",
+                            color = cs.onBackground,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(extra.accent.copy(alpha = 0.16f))
+                            .waterDropBounce(pressedScale = 0.90f, rippleColor = extra.accent) {
+                                onCreatePlaylist()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Add, null, tint = extra.accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New", color = extra.accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+                    }
                 }
             }
         }
@@ -198,6 +230,14 @@ fun LibraryScreen(
                         title = "Liked Songs",
                         countText = likedCount.toString(),
                         onClick = onOpenLiked
+                    )
+                    HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 60.dp))
+                    LibraryMenuRow(
+                        icon = Icons.Rounded.CloudDownload,
+                        iconTint = extra.accent,
+                        title = "Spotify Lists",
+                        countText = if (spotifyPlaylists.isEmpty()) "Import" else spotifyPlaylists.size.toString(),
+                        onClick = onImportSpotify
                     )
                     HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 60.dp))
                     LibraryMenuRow(
@@ -233,11 +273,11 @@ fun LibraryScreen(
                     )
                 }
 
-                // Your Playlists Preview
+                // Your Playlists Preview (includes imported Spotify lists)
                 if (playlists.isNotEmpty()) {
                     item {
                         SectionHeader(
-                            title = "Your Playlists",
+                            title = "Your Playlists & Spotify Lists",
                             modifier = Modifier.padding(top = 24.dp, bottom = 8.dp)
                         )
                     }
@@ -412,9 +452,12 @@ private fun PlaylistListRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${playlist.songCount} ${if (playlist.songCount == 1) "song" else "songs"}",
+                    text = buildString {
+                        if (playlist.id.startsWith("spotify_")) append("Spotify · ")
+                        append("${playlist.songCount} ${if (playlist.songCount == 1) "song" else "songs"}")
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = extra.textMuted
+                    color = if (playlist.id.startsWith("spotify_")) extra.accent else extra.textMuted
                 )
             }
             Icon(Icons.Rounded.ChevronRight, null, tint = extra.textMuted, modifier = Modifier.size(20.dp))

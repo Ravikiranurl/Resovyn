@@ -260,7 +260,7 @@ class ResovynPlaybackService : MediaSessionService() {
                     return
                 }
                 val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-                val isYouTube = lastResolvedSource[videoId] == "YouTube"
+                val isYouTube = lastResolvedSource[videoId]?.startsWith("YouTube") == true
                 if (isYouTube && (httpStatus == 403 || httpStatus == 401 || httpStatus == 410 ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
                 ) {
@@ -351,7 +351,7 @@ class ResovynPlaybackService : MediaSessionService() {
                             if (!videoId.isNullOrBlank()) {
                                 val badUrl = lastResolvedUrl.remove(videoId)
                                 val badSource = lastResolvedSource.remove(videoId)
-                                if (badSource == "YouTube") {
+                                if (badSource?.startsWith("YouTube") == true) {
                                     app.repository.innerTube.markYouTubePlaybackFailed(videoId)
                                 }
                                 app.repository.innerTube.invalidateStreamCache(videoId, badUrl)

@@ -61,6 +61,15 @@
                 <data android:scheme="https" android:host="www.youtube.com" android:pathPrefix="/watch" />
                 <data android:scheme="https" android:host="m.youtube.com" android:pathPrefix="/watch" />
             </intent-filter>
+            <!-- Open Spotify playlists, albums, and tracks directly in Resovyn -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="open.spotify.com" />
+                <data android:scheme="https" android:host="spotify.link" />
+                <data android:scheme="https" android:host="spoti.fi" />
+            </intent-filter>
             <!-- Share songs from other apps directly into Resovyn -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
