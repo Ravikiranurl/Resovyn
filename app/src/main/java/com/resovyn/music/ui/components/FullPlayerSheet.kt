@@ -1,23 +1,9 @@
 package com.resovyn.music.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import android.content.Intent
+import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,19 +29,21 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Lyrics
-import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Nightlight
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -63,9 +51,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,53 +60,58 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.resovyn.music.domain.PlaybackRepeatMode
 import com.resovyn.music.domain.SleepTimerOption
-import com.resovyn.music.domain.Song
 import com.resovyn.music.domain.findActiveLyricIndex
 import com.resovyn.music.domain.formatDuration
 import com.resovyn.music.playback.EqPreset
 import com.resovyn.music.playback.EqSettings
+import com.resovyn.music.playback.PlaybackPositionState
 import com.resovyn.music.playback.PlayerUiState
+import com.resovyn.music.playback.ResovynPlayerHolder
 import com.resovyn.music.ui.LyricsUiState
 import com.resovyn.music.ui.theme.LocalResovynColors
-import kotlin.math.abs
+import kotlinx.coroutines.flow.StateFlow
 
-private enum class PlayerPanelTab { NONE, LYRICS, EQ, AUDIO, QUEUE }
+private enum class PlayerPanelTab { NONE, LYRICS, SLEEP, QUEUE }
 
 /**
- * Timeless, uncluttered, theme-aware Full Player (works seamlessly in AMOLED, Dark, and Light Mode).
- * 100% opaque canvas with generous artwork, clean typography, custom ResovynSeekBar, and simple controls.
+ * Material 3 Expressive Full Player matching reference Screenshots 3 & 4:
+ * - Dynamic tonal dark background adapted from playing artwork (warm cocoa/peach OR cool slate/teal!)
+ * - Top bar with circular collapse button + connected [Audio | Video] segmented pill toggle
+ * - Square rounded artwork in Audio mode, 16:9 live video canvas + fullscreen toggle in Video mode
+ * - Title/Artist + connected [Share | Like] rounded button pair
+ * - Thick rounded bar seek slider with vertical pill thumb & endpoint dot (isolated positionFlow!)
+ * - Hero transport row: circular Prev + wide accent Play/Pause pill with label + circular Next
+ * - Bottom connected utility group: Queue, Sleep Timer, Shuffle, Lyrics, Repeat + overflow circle
  */
 @Composable
 fun FullPlayerOverlay(
     playerState: PlayerUiState,
+    positionFlow: StateFlow<PlaybackPositionState>,
     lyricsState: LyricsUiState,
     eqSettings: EqSettings,
     isLiked: Boolean,
@@ -133,6 +124,7 @@ fun FullPlayerOverlay(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
+    onSetVideoMode: (Boolean) -> Unit,
     onMoreOptions: () -> Unit,
     onRetry: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
@@ -153,33 +145,15 @@ fun FullPlayerOverlay(
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+
     var activeTab by remember { mutableStateOf(PlayerPanelTab.NONE) }
-
-    var isSeeking by remember { mutableStateOf(false) }
-    var seekFraction by remember { mutableFloatStateOf(0f) }
-    val realProgress = if (playerState.durationMs > 0L) {
-        (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    val bufferedProgress = if (playerState.durationMs > 0L) {
-        (playerState.bufferedPositionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    val sliderValue = if (isSeeking) seekFraction else realProgress
-    val displayPosMs = if (isSeeking) (seekFraction * playerState.durationMs).toLong() else playerState.positionMs
-
-    // Subtle, 100% opaque theme-matched wash (zero bleed-through, crisp in Light/Dark/AMOLED)
-    val baseBg = cs.background
-    val topWash = extra.accent.copy(alpha = 0.08f).compositeOver(baseBg)
+    var isVideoFullscreen by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0.0f to topWash,
-                    0.50f to baseBg,
-                    1.0f to baseBg
-                )
-            )
+            .background(cs.background)
             .pointerInput(activeTab) {
                 if (activeTab == PlayerPanelTab.NONE) {
                     var dragDown = 0f
@@ -187,7 +161,7 @@ fun FullPlayerOverlay(
                         onDragStart = { dragDown = 0f },
                         onVerticalDrag = { _, delta -> if (delta > 0f) dragDown += delta },
                         onDragEnd = {
-                            if (dragDown > 110f) {
+                            if (dragDown > 120f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onDismiss()
                             }
@@ -202,264 +176,170 @@ fun FullPlayerOverlay(
         contentAlignment = Alignment.TopCenter
     ) {
         val isTabletWide = maxWidth >= 700.dp
-        val contentPadH = if (isTabletWide) 48.dp else 24.dp
+        val contentPadH = if (isTabletWide) 48.dp else 20.dp
+
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .widthIn(max = if (isTabletWide) 1040.dp else 640.dp)
+                .widthIn(max = if (isTabletWide) 960.dp else 600.dp)
                 .fillMaxWidth()
                 .padding(horizontal = contentPadH),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(10.dp))
 
-            // Subtle drag handle
-            Box(
-                modifier = Modifier
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(extra.hairline)
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            // Clean Top Bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(extra.surfaceElevated.copy(alpha = 0.7f))
-                        .waterDropBounce(pressedScale = 0.84f, rippleColor = extra.accent) {
-                            onDismiss()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.KeyboardArrowDown,
-                        "Minimize",
-                        tint = cs.onBackground,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-                ) {
-                    Text(
-                        text = "PLAYING FROM",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp
-                        ),
-                        color = extra.textMuted
-                    )
-                    val sourceLine = buildString {
-                        append(playerState.queueSourceLabel)
-                        playerState.activeSourceLabel?.takeIf { it.isNotBlank() }?.let {
-                            append(" · ")
-                            append(it)
-                        }
-                    }
-                    Text(
-                        text = sourceLine,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = cs.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(extra.surfaceElevated.copy(alpha = 0.7f))
-                        .waterDropBounce(pressedScale = 0.84f, rippleColor = extra.accent) {
-                            onMoreOptions()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.MoreHoriz,
-                        "More options",
-                        tint = cs.onBackground,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-
-            // Center Stage: Artwork or Active Panel (side-by-side dual pane on tablets!)
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isTabletWide && activeTab != PlayerPanelTab.NONE) 32.dp else 0.dp)
-            ) {
-                if (isTabletWide || activeTab == PlayerPanelTab.NONE) {
-                    Box(
-                        modifier = Modifier
-                            .weight(if (isTabletWide && activeTab != PlayerPanelTab.NONE) 0.44f else 1f)
-                            .fillMaxHeight()
-                            .pointerInput(song.id) {
-                                var dragAccum = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = { dragAccum = 0f },
-                                    onHorizontalDrag = { _, delta -> dragAccum += delta },
-                                    onDragEnd = {
-                                        when {
-                                            dragAccum < -75f -> {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSkipNext()
-                                            }
-                                            dragAccum > 75f -> {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSkipPrevious()
-                                            }
-                                        }
-                                        dragAccum = 0f
-                                    },
-                                    onDragCancel = { dragAccum = 0f }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ArtworkImage(
-                            url = song.highResThumbnailUrl,
-                            contentDescription = song.title,
-                            modifier = Modifier
-                                .widthIn(max = if (isTabletWide) 420.dp else 380.dp)
-                                .fillMaxWidth(0.96f)
-                                .aspectRatio(1f),
-                            shape = RoundedCornerShape(20.dp),
-                            iconSize = 72.dp
-                        )
-                    }
-                }
-
-                if (activeTab != PlayerPanelTab.NONE) {
-                    Box(
-                        modifier = Modifier
-                            .weight(if (isTabletWide) 0.56f else 1f)
-                            .fillMaxHeight(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when (activeTab) {
-                            PlayerPanelTab.NONE -> Unit
-                            PlayerPanelTab.LYRICS -> LyricsPanel(lyricsState, playerState.positionMs, onSeek)
-                            PlayerPanelTab.EQ -> {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(vertical = 4.dp)
-                                ) {
-                                    item {
-                                        EqualizerControlsContent(
-                                            eqSettings = eqSettings,
-                                            onToggleEnabled = onToggleEqEnabled,
-                                            onSelectPreset = onSelectEqPreset,
-                                            onBandChange = onEqBandChange,
-                                            onBassBoostChange = onEqBassBoostChange,
-                                            onReset = onResetEq,
-                                            darkSurfaceOnly = false
-                                        )
-                                    }
-                                }
-                            }
-                            PlayerPanelTab.AUDIO -> AudioControlsPanel(
-                                playerState.playbackSpeed,
-                                playerState.sleepTimerOption,
-                                playerState.sleepTimerRemainingSec,
-                                skipSilence,
-                                onSetSpeed,
-                                onSetSleepTimer,
-                                onToggleSkipSilence
-                            )
-                            PlayerPanelTab.QUEUE -> QueuePanel(
-                                playerState.queue,
-                                playerState.currentIndex,
-                                playerState.isPlaying,
-                                onSelectQueueIndex,
-                                onMoveQueueItem,
-                                onRemoveQueueItem,
-                                onClearQueue
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Inline Status / Error Bar (only shown while resolving or on error)
-            playerState.errorMessage?.let { err ->
-                val isRetrying = err.contains("Finding best stream", ignoreCase = true) ||
-                    err.contains("Switching audio source", ignoreCase = true)
-                val pillBg = if (isRetrying) {
-                    extra.surfaceElevated
-                } else {
-                    cs.error.copy(alpha = 0.14f).compositeOver(baseBg)
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(pillBg)
-                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (isRetrying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = extra.accent
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = if (isRetrying) cs.onBackground else cs.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text("Retry", color = cs.onBackground, style = MaterialTheme.typography.labelMedium)
-                    }
-                    TextButton(onClick = onSkipNext, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text("Next", color = extra.accent, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-
-            // Title, Artist & Like
+            // Top Bar: Collapse button + Connected [Audio | Video] Toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.weight(1f)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(extra.surfaceContainerHigh)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Minimize",
+                        tint = cs.onBackground,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Connected M3 Expressive segmented toggle
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val audioSelected = !playerState.isVideoMode
+                        Box(
+                            modifier = Modifier
+                                .width(54.dp)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(topStart = 19.dp, bottomStart = 19.dp, topEnd = 6.dp, bottomEnd = 6.dp))
+                                .background(if (audioSelected) extra.accent else extra.surfaceContainerHigh)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSetVideoMode(false)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Headphones,
+                                contentDescription = "Audio mode",
+                                tint = if (audioSelected) extra.onAccent else cs.onBackground,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(54.dp)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 19.dp, bottomEnd = 19.dp))
+                                .background(if (!audioSelected) extra.accent else extra.surfaceContainerHigh)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSetVideoMode(true)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SmartDisplay,
+                                contentDescription = "Video mode",
+                                tint = if (!audioSelected) extra.onAccent else cs.onBackground,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Symmetrical spacer to keep toggle perfectly centered
+                Spacer(Modifier.size(40.dp))
+            }
+
+            // Center Stage: Artwork / Video / Lyrics / Sleep / Queue
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(vertical = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                when (activeTab) {
+                    PlayerPanelTab.NONE -> {
+                        if (playerState.isVideoMode && !song.isLocal) {
+                            VideoStageCard(
+                                thumbnailUrl = song.highResThumbnailUrl,
+                                title = song.title,
+                                isFullscreen = isVideoFullscreen,
+                                onToggleFullscreen = { isVideoFullscreen = !isVideoFullscreen }
+                            )
+                        } else {
+                            ArtworkImage(
+                                url = song.highResThumbnailUrl,
+                                contentDescription = song.title,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f),
+                                shape = RoundedCornerShape(18.dp),
+                                iconSize = 64.dp
+                            )
+                        }
+                    }
+                    PlayerPanelTab.LYRICS -> {
+                        LyricsPanelView(
+                            lyricsState = lyricsState,
+                            positionFlow = positionFlow,
+                            onSeek = onSeek
+                        )
+                    }
+                    PlayerPanelTab.QUEUE -> {
+                        QueuePanelView(
+                            playerState = playerState,
+                            onSelectQueueIndex = onSelectQueueIndex,
+                            onMoveQueueItem = onMoveQueueItem,
+                            onRemoveQueueItem = onRemoveQueueItem,
+                            onClearQueue = onClearQueue
+                        )
+                    }
+                    PlayerPanelTab.SLEEP -> {
+                        SleepAndAudioPanel(
+                            playerState = playerState,
+                            skipSilence = skipSilence,
+                            onSetSpeed = onSetSpeed,
+                            onSetSleepTimer = onSetSleepTimer,
+                            onToggleSkipSilence = onToggleSkipSilence
+                        )
+                    }
+                }
+            }
+
+            // Title / Artist + Connected [Share | Like] Pill Group
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = song.title,
-                        style = MaterialTheme.typography.headlineSmall.copy(
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 23.sp,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
                             letterSpacing = (-0.4).sp
                         ),
                         color = cs.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = song.displayArtist,
                         style = MaterialTheme.typography.bodyLarge,
@@ -468,115 +348,116 @@ fun FullPlayerOverlay(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .waterDropBounce(pressedScale = 0.82f, rippleColor = extra.accent, haptic = false) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onToggleLike()
-                        }
-                        .waterDropBurst(triggerKey = isLiked, ringColor = extra.accent, popScale = 1.28f, maxScale = 1.85f),
-                    contentAlignment = Alignment.Center
+
+                // Connected pill buttons: Share + Like
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 48.dp, height = 44.dp)
+                            .clip(RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 6.dp, bottomEnd = 6.dp))
+                            .background(extra.surfaceContainerHigh)
+                            .clickable {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "Listen to \"${song.title}\" by ${song.displayArtist} — https://music.youtube.com/watch?v=${song.id}"
+                                    )
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share song"))
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Share,
+                            contentDescription = "Share",
+                            tint = cs.onBackground,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(width = 48.dp, height = 44.dp)
+                            .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 22.dp, bottomEnd = 22.dp))
+                            .background(if (isLiked) extra.accent else extra.surfaceContainerHigh)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleLike()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (isLiked) "Unlike" else "Like",
+                            tint = if (isLiked) extra.onAccent else cs.onBackground,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            if (playerState.errorMessage != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = if (isLiked) "Unlike" else "Like",
-                        tint = if (isLiked) extra.accent else extra.textMuted,
-                        modifier = Modifier.size(25.dp)
+                    Text(
+                        text = playerState.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.error,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    TextButton(onClick = onRetry) {
+                        Text("Retry", color = extra.accent, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
 
             Spacer(Modifier.height(14.dp))
 
-            // Sleek Custom Seek Bar
-            ResovynSeekBar(
-                progress = sliderValue,
-                bufferedProgress = bufferedProgress,
-                activeColor = cs.onBackground,
-                bufferedColor = extra.hairline.copy(alpha = 0.9f).compositeOver(cs.surfaceVariant),
-                trackColor = cs.surfaceVariant,
-                thumbColor = cs.onBackground,
-                onValueChange = {
-                    isSeeking = true
-                    seekFraction = it
-                },
-                onValueChangeFinished = { frac ->
-                    isSeeking = false
-                    onSeek((frac * playerState.durationMs).toLong())
-                }
+            // Isolated Seek Bar Section (updates every 500ms without recomposing parent!)
+            ExpressiveSeekSection(
+                positionFlow = positionFlow,
+                onSeek = onSeek
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = formatDuration(displayPosMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = extra.textMuted
-                )
-                if (playerState.sleepTimerOption != SleepTimerOption.OFF) {
-                    val timerText = if (playerState.sleepTimerOption == SleepTimerOption.END_OF_TRACK) {
-                        "Timer · End of song"
-                    } else {
-                        "Timer · %d:%02d".format(playerState.sleepTimerRemainingSec / 60, playerState.sleepTimerRemainingSec % 60)
-                    }
-                    Text(
-                        text = timerText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = extra.accent
-                    )
-                }
-                Text(
-                    text = formatDuration(playerState.durationMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = extra.textMuted
-                )
-            }
+            Spacer(Modifier.height(18.dp))
 
-            Spacer(Modifier.height(16.dp))
-
-            // Iconic Balanced Transport Row (165Hz elastic bounce + water-drop ripples)
+            // Hero Transport Row: Circular Prev | Wide Accent "Play / Pause" Pill | Circular Next
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(66.dp)
                         .clip(CircleShape)
-                        .waterDropBounce(pressedScale = 0.84f, rippleColor = extra.accent) {
-                            onToggleShuffle()
-                        }
-                        .waterDropBurst(triggerKey = playerState.shuffleEnabled, ringColor = extra.accent, popScale = 1.2f),
+                        .background(extra.surfaceContainerHigh)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSkipPrevious()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Rounded.Shuffle, "Shuffle",
-                        tint = if (playerState.shuffleEnabled) extra.accent else extra.textMuted,
-                        modifier = Modifier.size(23.dp)
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous",
+                        tint = cs.onBackground,
+                        modifier = Modifier.size(28.dp)
                     )
                 }
+
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
+                        .weight(1f)
+                        .height(68.dp)
                         .clip(CircleShape)
-                        .waterDropBounce(pressedScale = 0.84f, rippleColor = cs.onBackground) {
-                        onSkipPrevious()
-                    },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = cs.onBackground, modifier = Modifier.size(42.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(cs.onBackground)
+                        .background(extra.accent)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTogglePlayPause()
@@ -584,330 +465,477 @@ fun FullPlayerOverlay(
                     contentAlignment = Alignment.Center
                 ) {
                     if (playerState.isBuffering && !playerState.isPlaying) {
-                        CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.6.dp, color = cs.background)
-                    } else {
-                        Icon(
-                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                            tint = cs.background,
-                            modifier = Modifier.size(38.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            strokeWidth = 2.6.dp,
+                            color = extra.onAccent
                         )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playerState.isPlaying) "Pause" else "Play",
+                                tint = extra.onAccent,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text(
+                                text = if (playerState.isPlaying) "Pause" else "Play",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = extra.onAccent
+                            )
+                        }
                     }
                 }
+
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
+                        .size(66.dp)
                         .clip(CircleShape)
-                        .waterDropBounce(pressedScale = 0.84f, rippleColor = cs.onBackground) {
+                        .background(extra.surfaceContainerHigh)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSkipNext()
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.SkipNext, "Next", tint = cs.onBackground, modifier = Modifier.size(42.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .waterDropBounce(pressedScale = 0.84f, rippleColor = extra.accent) {
-                            onCycleRepeat()
-                        }
-                        .waterDropBurst(triggerKey = playerState.repeatMode, ringColor = extra.accent, popScale = 1.2f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val icon = if (playerState.repeatMode == PlaybackRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
                     Icon(
-                        icon, "Repeat",
-                        tint = if (playerState.repeatMode != PlaybackRepeatMode.OFF) extra.accent else extra.textMuted,
-                        modifier = Modifier.size(23.dp)
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Next",
+                        tint = cs.onBackground,
+                        modifier = Modifier.size(28.dp)
                     )
                 }
             }
 
             Spacer(Modifier.height(22.dp))
 
-            // Clean, Unboxed 4-Action Utility Row
+            // Bottom Connected Utility Bar + Overflow Circle (matches Screenshots 3 & 4!)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PlayerActionButton(
-                    icon = Icons.Outlined.Lyrics,
-                    label = "Lyrics",
-                    selected = activeTab == PlayerPanelTab.LYRICS
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    activeTab = if (activeTab == PlayerPanelTab.LYRICS) PlayerPanelTab.NONE else PlayerPanelTab.LYRICS
+                    UtilityBarButton(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        contentDescription = "Queue",
+                        active = activeTab == PlayerPanelTab.QUEUE,
+                        shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 6.dp, bottomEnd = 6.dp),
+                        onClick = { activeTab = if (activeTab == PlayerPanelTab.QUEUE) PlayerPanelTab.NONE else PlayerPanelTab.QUEUE },
+                        modifier = Modifier.weight(1f)
+                    )
+                    UtilityBarButton(
+                        icon = Icons.Outlined.Nightlight,
+                        contentDescription = "Sleep timer & speed",
+                        active = activeTab == PlayerPanelTab.SLEEP || playerState.sleepTimerOption != SleepTimerOption.OFF,
+                        shape = RoundedCornerShape(6.dp),
+                        onClick = { activeTab = if (activeTab == PlayerPanelTab.SLEEP) PlayerPanelTab.NONE else PlayerPanelTab.SLEEP },
+                        modifier = Modifier.weight(1f)
+                    )
+                    UtilityBarButton(
+                        icon = Icons.Rounded.Shuffle,
+                        contentDescription = "Shuffle",
+                        active = playerState.shuffleEnabled,
+                        shape = RoundedCornerShape(6.dp),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleShuffle()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    UtilityBarButton(
+                        icon = Icons.Outlined.Lyrics,
+                        contentDescription = "Lyrics",
+                        active = activeTab == PlayerPanelTab.LYRICS,
+                        shape = RoundedCornerShape(6.dp),
+                        onClick = { activeTab = if (activeTab == PlayerPanelTab.LYRICS) PlayerPanelTab.NONE else PlayerPanelTab.LYRICS },
+                        modifier = Modifier.weight(1f)
+                    )
+                    UtilityBarButton(
+                        icon = if (playerState.repeatMode == PlaybackRepeatMode.ONE) {
+                            Icons.Rounded.RepeatOne
+                        } else {
+                            Icons.Rounded.Repeat
+                        },
+                        contentDescription = "Repeat",
+                        active = playerState.repeatMode != PlaybackRepeatMode.OFF,
+                        shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCycleRepeat()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                PlayerActionButton(
-                    icon = Icons.Rounded.Equalizer,
-                    label = "EQ",
-                    selected = activeTab == PlayerPanelTab.EQ,
-                    badgeDot = eqSettings.enabled
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(extra.surfaceContainerHigh)
+                        .clickable(onClick = onMoreOptions),
+                    contentAlignment = Alignment.Center
                 ) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    activeTab = if (activeTab == PlayerPanelTab.EQ) PlayerPanelTab.NONE else PlayerPanelTab.EQ
-                }
-                PlayerActionButton(
-                    icon = Icons.Outlined.Timer,
-                    label = "Timer",
-                    selected = activeTab == PlayerPanelTab.AUDIO,
-                    badgeDot = playerState.sleepTimerOption != SleepTimerOption.OFF || abs(playerState.playbackSpeed - 1f) > 0.05f
-                ) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    activeTab = if (activeTab == PlayerPanelTab.AUDIO) PlayerPanelTab.NONE else PlayerPanelTab.AUDIO
-                }
-                PlayerActionButton(
-                    icon = Icons.AutoMirrored.Outlined.QueueMusic,
-                    label = "Queue",
-                    selected = activeTab == PlayerPanelTab.QUEUE
-                ) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    activeTab = if (activeTab == PlayerPanelTab.QUEUE) PlayerPanelTab.NONE else PlayerPanelTab.QUEUE
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "More options",
+                        tint = cs.onBackground,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
-
-            Spacer(Modifier.height(14.dp))
         }
     }
 }
 
 @Composable
-private fun PlayerActionButton(
+private fun ExpressiveSeekSection(
+    positionFlow: StateFlow<PlaybackPositionState>,
+    onSeek: (Long) -> Unit
+) {
+    val pos by positionFlow.collectAsStateWithLifecycle()
+    val extra = LocalResovynColors.current
+    var isSeeking by remember { mutableStateOf(false) }
+    var seekFraction by remember { mutableFloatStateOf(0f) }
+
+    val realProgress = if (pos.durationMs > 0L) {
+        (pos.positionMs.toFloat() / pos.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val bufferedProgress = if (pos.durationMs > 0L) {
+        (pos.bufferedPositionMs.toFloat() / pos.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val sliderValue = if (isSeeking) seekFraction else realProgress
+    val displayPosMs = if (isSeeking) (seekFraction * pos.durationMs).toLong() else pos.positionMs
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        ResovynSeekBar(
+            progress = sliderValue,
+            bufferedProgress = bufferedProgress,
+            enabled = pos.durationMs > 0L,
+            activeColor = extra.accent,
+            bufferedColor = extra.tonalPill,
+            trackColor = extra.surfaceContainerHigh,
+            thumbColor = extra.accent,
+            onValueChange = { frac ->
+                isSeeking = true
+                seekFraction = frac
+            },
+            onValueChangeFinished = { frac ->
+                isSeeking = false
+                if (pos.durationMs > 0L) {
+                    onSeek((frac * pos.durationMs).toLong())
+                }
+            }
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatDuration(displayPosMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = extra.textMuted
+            )
+            Text(
+                text = formatDuration(pos.durationMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = extra.textMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun UtilityBarButton(
     icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    badgeDot: Boolean = false,
-    onClick: () -> Unit
+    contentDescription: String,
+    active: Boolean,
+    shape: RoundedCornerShape,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
-    val tint = if (selected) extra.accent else extra.textMuted
-
-    val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.14f else 1f,
-        animationSpec = ResovynMotion.bounceSpring(),
-        label = "playerActionScale"
-    )
-
-    Column(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(if (selected) extra.accent.copy(alpha = 0.16f) else extra.surfaceElevated.copy(alpha = 0.45f))
-            .waterDropBounce(pressedScale = 0.88f, rippleColor = extra.accent, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(shape)
+            .background(if (active) extra.accent else extra.surfaceContainerHigh)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier.graphicsLayer {
-                scaleX = iconScale
-                scaleY = iconScale
-            }
-        ) {
-            Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp))
-            if (badgeDot) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .align(Alignment.TopEnd)
-                        .clip(CircleShape)
-                        .background(extra.accent)
-                )
-            }
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-            ),
-            color = if (selected) cs.onBackground else extra.textMuted
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (active) extra.onAccent else cs.onBackground,
+            modifier = Modifier.size(20.dp)
         )
     }
 }
 
 @Composable
-private fun LyricsPanel(
-    lyricsState: LyricsUiState,
-    positionMs: Long,
-    onSeek: (Long) -> Unit
+private fun VideoStageCard(
+    thumbnailUrl: String?,
+    title: String,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit
 ) {
+    val player by ResovynPlayerHolder.player.collectAsStateWithLifecycle()
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
-    val listState = rememberLazyListState()
-    val haptic = LocalHapticFeedback.current
+    var textureRef by remember { mutableStateOf<TextureView?>(null) }
 
-    when {
-        lyricsState.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = extra.accent, strokeWidth = 2.5.dp)
+    DisposableEffect(player, textureRef) {
+        val p = player
+        val tv = textureRef
+        if (p != null && tv != null) {
+            p.setVideoTextureView(tv)
         }
-        lyricsState.result.isInstrumental -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Outlined.GraphicEq, null, tint = extra.accent, modifier = Modifier.size(44.dp))
-                Spacer(Modifier.height(10.dp))
-                Text("Instrumental track", style = MaterialTheme.typography.titleLarge, color = cs.onBackground)
+        onDispose {
+            if (p != null && tv != null) {
+                p.clearVideoTextureView(tv)
             }
         }
-        lyricsState.result.hasSynced -> {
-            val lines = lyricsState.result.syncedLines
-            val activeIndex = findActiveLyricIndex(lines, positionMs)
+    }
 
-            LaunchedEffect(activeIndex) {
-                if (activeIndex >= 0) {
-                    listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
-                }
-            }
-
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(vertical = 36.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                itemsIndexed(lines) { index, line ->
-                    val isActive = index == activeIndex
-                    Text(
-                        text = line.text.ifBlank { "♪" },
-                        style = if (isActive) {
-                            MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, fontSize = 23.sp)
-                        } else {
-                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium)
-                        },
-                        color = if (isActive) cs.onBackground else extra.textMuted.copy(alpha = 0.55f),
-                        textAlign = TextAlign.Start,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSeek(line.timeMs)
-                            }
-                            .padding(vertical = 2.dp)
-                    )
-                }
-            }
-        }
-        !lyricsState.result.plainLyrics.isNullOrBlank() -> {
-            LazyColumn(contentPadding = PaddingValues(vertical = 20.dp), modifier = Modifier.fillMaxSize()) {
-                item {
-                    Text(
-                        text = lyricsState.result.plainLyrics,
-                        style = MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp),
-                        color = cs.onBackground
-                    )
-                }
-            }
-        }
-        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Outlined.Lyrics, null, tint = extra.textMuted, modifier = Modifier.size(44.dp))
-                Spacer(Modifier.height(10.dp))
-                Text("No lyrics found", style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
-                Spacer(Modifier.height(4.dp))
-                Text("Lyrics appear automatically when available", style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
-            }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isFullscreen) Modifier.fillMaxHeight(0.95f) else Modifier.aspectRatio(16f / 9f))
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black)
+    ) {
+        // Artwork backdrop while video frames warm up (or if track is audio-only)
+        ArtworkImage(
+            url = thumbnailUrl,
+            contentDescription = title,
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(14.dp),
+            iconSize = 48.dp
+        )
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).also { textureRef = it }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(10.dp)
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(extra.surfaceContainerHigh.copy(alpha = 0.85f))
+                .clickable(onClick = onToggleFullscreen),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Fullscreen,
+                contentDescription = "Toggle fullscreen",
+                tint = cs.onBackground,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun QueuePanel(
-    queue: List<Song>,
-    currentIndex: Int,
-    isPlaying: Boolean,
-    onSelect: (Int) -> Unit,
-    onMove: (Int, Int) -> Unit,
-    onRemove: (Int) -> Unit,
-    onClear: () -> Unit
+private fun LyricsPanelView(
+    lyricsState: LyricsUiState,
+    positionFlow: StateFlow<PlaybackPositionState>,
+    onSeek: (Long) -> Unit
+) {
+    val pos by positionFlow.collectAsStateWithLifecycle()
+    val extra = LocalResovynColors.current
+    val cs = MaterialTheme.colorScheme
+    val result = lyricsState.result
+    val listState = rememberLazyListState()
+
+    val activeIdx = remember(result.syncedLines, pos.positionMs) {
+        findActiveLyricIndex(result.syncedLines, pos.positionMs)
+    }
+
+    LaunchedEffect(activeIdx) {
+        if (activeIdx >= 0) {
+            listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(20.dp))
+            .background(extra.surfaceElevated)
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            lyricsState.isLoading -> CircularProgressIndicator(color = extra.accent)
+            result.isInstrumental -> Text(
+                text = "Instrumental track",
+                style = MaterialTheme.typography.titleMedium,
+                color = extra.textMuted
+            )
+            result.hasSynced -> {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 24.dp)
+                ) {
+                    itemsIndexed(result.syncedLines) { idx, line ->
+                        val isCurrent = idx == activeIdx
+                        Text(
+                            text = line.text.ifBlank { "♪" },
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = if (isCurrent) 22.sp else 17.sp,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isCurrent) extra.accent else extra.textMuted.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSeek(line.timeMs) }
+                        )
+                    }
+                    item {
+                        Text(
+                            text = "Lyrics via ${result.source}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extra.textMuted.copy(alpha = 0.6f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                        )
+                    }
+                }
+            }
+            !result.plainLyrics.isNullOrBlank() -> {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    item {
+                        Text(
+                            text = result.plainLyrics,
+                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                            color = cs.onBackground
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Lyrics via ${result.source}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extra.textMuted
+                        )
+                    }
+                }
+            }
+            else -> Text(
+                text = "No lyrics found for this song",
+                style = MaterialTheme.typography.titleMedium,
+                color = extra.textMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueuePanelView(
+    playerState: PlayerUiState,
+    onSelectQueueIndex: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit,
+    onRemoveQueueItem: (Int) -> Unit,
+    onClearQueue: () -> Unit
 ) {
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(20.dp))
+            .background(extra.surfaceElevated)
+            .padding(14.dp)
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text("Up Next", style = MaterialTheme.typography.titleLarge, color = cs.onBackground)
-                Text("${queue.size} ${if (queue.size == 1) "track" else "tracks"}", style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
-            }
-            if (queue.size > 1) {
-                TextButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onClear()
-                    }
-                ) {
-                    Icon(Icons.Rounded.DeleteSweep, null, tint = extra.accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Clear", color = extra.accent)
-                }
+            Text(
+                text = "Up next (${playerState.queue.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = cs.onBackground
+            )
+            TextButton(onClick = onClearQueue) {
+                Icon(Icons.Rounded.DeleteSweep, null, tint = extra.accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Clear", color = extra.accent)
             }
         }
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            itemsIndexed(queue, key = { idx, s -> "${s.id}_$idx" }) { index, song ->
-                val isCurrent = index == currentIndex
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isCurrent) extra.surfaceElevated else Color.Transparent)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(index)
-                            }
-                            .padding(horizontal = 8.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(44.dp)) {
-                            ArtworkImage(song.thumbnailUrl, song.title, Modifier.fillMaxSize(), RoundedCornerShape(8.dp), 18.dp)
-                            if (isCurrent) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.55f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    EqualizerBars(color = extra.accent, isPlaying = isPlaying)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                song.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (isCurrent) extra.accent else cs.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                song.displayArtist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = extra.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (!isCurrent) {
-                            if (index > 0) {
-                                IconButton(onClick = { onMove(index, index - 1) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Rounded.ArrowUpward, "Move up", tint = extra.textMuted, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                            if (index < queue.lastIndex) {
-                                IconButton(onClick = { onMove(index, index + 1) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Rounded.ArrowDownward, "Move down", tint = extra.textMuted, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                            IconButton(onClick = { onRemove(index) }, modifier = Modifier.size(30.dp)) {
-                                Icon(Icons.Rounded.Close, "Remove", tint = extra.textMuted, modifier = Modifier.size(16.dp))
-                            }
-                        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            itemsIndexed(playerState.queue, key = { idx, s -> "${s.id}_$idx" }) { idx, item ->
+                val isCurrent = idx == playerState.currentIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isCurrent) extra.tonalPill else Color.Transparent)
+                        .clickable { onSelectQueueIndex(idx) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ArtworkImage(
+                        url = item.thumbnailUrl,
+                        contentDescription = item.title,
+                        modifier = Modifier.size(40.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        iconSize = 18.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isCurrent) extra.accent else cs.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = item.displayArtist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extra.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    if (!isCurrent && index < queue.lastIndex) {
-                        HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 64.dp))
+                    if (!isCurrent) {
+                        if (idx > 0) {
+                            IconButton(onClick = { onMoveQueueItem(idx, idx - 1) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.ArrowUpward, "Move up", tint = extra.textMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        if (idx < playerState.queue.lastIndex) {
+                            IconButton(onClick = { onMoveQueueItem(idx, idx + 1) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.ArrowDownward, "Move down", tint = extra.textMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        IconButton(onClick = { onRemoveQueueItem(idx) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.Close, "Remove", tint = extra.textMuted, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -916,10 +944,8 @@ private fun QueuePanel(
 }
 
 @Composable
-private fun AudioControlsPanel(
-    currentSpeed: Float,
-    sleepTimerOption: SleepTimerOption,
-    sleepTimerRemainingSec: Int,
+private fun SleepAndAudioPanel(
+    playerState: PlayerUiState,
     skipSilence: Boolean,
     onSetSpeed: (Float) -> Unit,
     onSetSleepTimer: (SleepTimerOption) -> Unit,
@@ -927,126 +953,96 @@ private fun AudioControlsPanel(
 ) {
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
     val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(vertical = 4.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(20.dp))
+            .background(extra.surfaceElevated)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(extra.surfaceElevated)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Speed, null, tint = extra.accent, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Playback Speed", style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
-                    Spacer(Modifier.weight(1f))
-                    Text("${currentSpeed}x", style = MaterialTheme.typography.labelLarge, color = extra.textMuted)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    speeds.forEach { sp ->
-                        val selected = abs(currentSpeed - sp) < 0.05f
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) cs.onBackground else cs.surfaceVariant)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSetSpeed(sp)
-                                }
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${sp}x",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) cs.background else cs.onBackground,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(extra.surfaceElevated)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Timer, null, tint = extra.accent, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Sleep Timer", style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
-                }
-                SleepTimerOption.entries.chunked(2).forEach { pair ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pair.forEach { opt ->
-                            val selected = sleepTimerOption == opt
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) extra.accent else cs.surfaceVariant)
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSetSleepTimer(opt)
-                                    }
-                                    .padding(vertical = 11.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (selected && opt.durationMinutes != null && opt.durationMinutes > 0 && sleepTimerRemainingSec > 0) {
-                                        "%d:%02d left".format(sleepTimerRemainingSec / 60, sleepTimerRemainingSec % 60)
-                                    } else opt.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) cs.onPrimary else cs.onBackground
-                                )
-                            }
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(extra.surfaceElevated)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Skip Silence", style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
-                    Text("Shorten quiet pauses between notes", style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
-                }
-                Spacer(Modifier.width(8.dp))
-                Switch(
-                    checked = skipSilence,
-                    onCheckedChange = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleSkipSilence(it)
-                    },
-                    colors = SwitchDefaults.colors(checkedTrackColor = extra.accent)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Sleep timer", style = MaterialTheme.typography.titleMedium, color = extra.accent)
+            if (playerState.sleepTimerRemainingSec > 0) {
+                Text(
+                    "Pausing in ${formatDuration(playerState.sleepTimerRemainingSec * 1000L)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extra.textMuted
                 )
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SleepTimerOption.entries.take(4).forEach { opt ->
+                    val selected = playerState.sleepTimerOption == opt
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) extra.accent else extra.surfaceContainerHigh)
+                            .clickable { onSetSleepTimer(opt) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (opt == SleepTimerOption.OFF) "Off" else opt.durationMinutes?.let { "${it}m" } ?: opt.label,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (selected) extra.onAccent else cs.onBackground
+                        )
+                    }
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Playback speed", style = MaterialTheme.typography.titleMedium, color = extra.accent)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                speeds.forEach { spd ->
+                    val selected = kotlin.math.abs(playerState.playbackSpeed - spd) < 0.01f
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) extra.accent else extra.surfaceContainerHigh)
+                            .clickable { onSetSpeed(spd) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${spd}x",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (selected) extra.onAccent else cs.onBackground
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(extra.surfaceContainerHigh)
+                .clickable { onToggleSkipSilence(!skipSilence) }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Skip silence", style = MaterialTheme.typography.titleSmall, color = cs.onBackground)
+                Text("Shorten quiet pauses automatically", style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
+            }
+            Switch(
+                checked = skipSilence,
+                onCheckedChange = onToggleSkipSilence,
+                colors = SwitchDefaults.colors(checkedTrackColor = extra.accent)
+            )
         }
     }
 }

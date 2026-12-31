@@ -1,7 +1,5 @@
 package com.resovyn.music.ui.components
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -24,9 +22,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 
 /**
- * Sleek custom music seek bar replacing Material3's bulky vertical-bar Slider thumb.
- * Features a slim rounded track, buffered progress bar, crisp fill, tap-to-seek,
- * drag-to-seek, and smooth thumb expansion on touch.
+ * Material 3 Expressive thick bar seek slider matching the reference player screenshots:
+ * - Thick rounded bar track (12dp height) with subtle buffered fill
+ * - Tall vertical rounded pill thumb in bright accent color
+ * - Tiny endpoint dot inside the trailing end of the track
  */
 @Composable
 fun ResovynSeekBar(
@@ -34,8 +33,8 @@ fun ResovynSeekBar(
     bufferedProgress: Float = 0f,
     enabled: Boolean = true,
     activeColor: Color = Color.White,
-    bufferedColor: Color = Color(0xFF4A4A58),
-    trackColor: Color = Color(0xFF282834),
+    bufferedColor: Color = Color(0xFF5A4E4B),
+    trackColor: Color = Color(0xFF3E3330),
     thumbColor: Color = Color.White,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (Float) -> Unit,
@@ -45,16 +44,13 @@ fun ResovynSeekBar(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
 
-    val thumbRadius = if (isDragging) 8.5.dp else 5.5.dp
-    val trackHeight = if (isDragging) 5.dp else 3.5.dp
-
     val displayed = (if (isDragging) dragFraction else progress).coerceIn(0f, 1f)
     val buffered = bufferedProgress.coerceIn(0f, 1f)
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .height(42.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures { offset ->
@@ -92,50 +88,72 @@ fun ResovynSeekBar(
     ) {
         val w = size.width
         val h = size.height
-        val tH = trackHeight.toPx()
-        val padX = thumbRadius.toPx().coerceAtLeast(6.dp.toPx())
+        val tH = (if (isDragging) 14.dp else 12.dp).toPx()
+        val thumbW = (if (isDragging) 5.5.dp else 4.dp).toPx()
+        val thumbH = (if (isDragging) 38.dp else 34.dp).toPx()
+        val gap = 6.dp.toPx()
+        val padX = thumbW / 2f + 1.dp.toPx()
         val usableW = (w - padX * 2f).coerceAtLeast(1f)
         val centerY = h / 2f
         val topY = centerY - tH / 2f
         val corner = CornerRadius(tH / 2f, tH / 2f)
+        val thumbX = padX + usableW * displayed
 
-        drawRoundRect(
-            color = trackColor,
-            topLeft = Offset(padX, topY),
-            size = Size(usableW, tH),
-            cornerRadius = corner
-        )
-
-        if (buffered > 0.005f) {
-            drawRoundRect(
-                color = bufferedColor,
-                topLeft = Offset(padX, topY),
-                size = Size(usableW * buffered, tH),
-                cornerRadius = corner
-            )
-        }
-
-        if (displayed > 0.002f) {
+        // Active filled left segment (stops cleanly with small gap before vertical thumb)
+        val leftEnd = (thumbX - gap).coerceAtLeast(padX)
+        if (leftEnd > padX + 2f) {
             drawRoundRect(
                 color = activeColor,
                 topLeft = Offset(padX, topY),
-                size = Size(usableW * displayed, tH),
+                size = Size(leftEnd - padX, tH),
                 cornerRadius = corner
             )
         }
 
-        val thumbX = padX + usableW * displayed
-        drawCircle(
+        // Inactive right segment (starts cleanly with small gap after vertical thumb)
+        val rightStart = (thumbX + gap).coerceAtMost(padX + usableW)
+        val rightW = (padX + usableW - rightStart).coerceAtLeast(0f)
+        if (rightW > 2f) {
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset(rightStart, topY),
+                size = Size(rightW, tH),
+                cornerRadius = corner
+            )
+
+            // Buffered portion inside inactive segment
+            val bufEnd = (padX + usableW * buffered).coerceIn(rightStart, padX + usableW)
+            if (bufEnd > rightStart + 2f) {
+                drawRoundRect(
+                    color = bufferedColor,
+                    topLeft = Offset(rightStart, topY),
+                    size = Size(bufEnd - rightStart, tH),
+                    cornerRadius = corner
+                )
+            }
+
+            // Small endpoint dot inside right end (signature M3 Expressive touch)
+            if (rightW > tH + 4.dp.toPx()) {
+                drawCircle(
+                    color = activeColor,
+                    radius = 2.2.dp.toPx(),
+                    center = Offset(padX + usableW - tH * 0.5f, centerY)
+                )
+            }
+        }
+
+        // Vertical rounded pill thumb
+        drawRoundRect(
             color = thumbColor,
-            radius = thumbRadius.toPx(),
-            center = Offset(thumbX, centerY)
+            topLeft = Offset(thumbX - thumbW / 2f, centerY - thumbH / 2f),
+            size = Size(thumbW, thumbH),
+            cornerRadius = CornerRadius(thumbW / 2f, thumbW / 2f)
         )
     }
 }
 
 /**
- * Sleek custom slider matching ResovynSeekBar for Equalizer bands & Bass Boost.
- * Supports optional center-origin fill (for bipolar -dB .. +dB EQ bands).
+ * Sleek custom slider for Equalizer bands & Bass Boost.
  */
 @Composable
 fun ResovynSlider(
@@ -223,7 +241,6 @@ fun ResovynSlider(
                     cornerRadius = corner
                 )
             }
-            // Subtle center tick marker
             drawCircle(
                 color = activeColor.copy(alpha = 0.45f),
                 radius = 2.dp.toPx(),

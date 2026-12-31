@@ -17,6 +17,13 @@ data class PlaylistWithCount(
     val songCount: Int
 )
 
+data class ArtistPlayStat(
+    val artist: String,
+    val playCount: Int,
+    val trackCount: Int,
+    val thumbnailUrl: String?
+)
+
 @Dao
 interface SongDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -43,6 +50,9 @@ interface SongDao {
     @Query("UPDATE songs SET playCount = playCount + 1, lastPlayedAt = :timestamp WHERE id = :id")
     suspend fun incrementPlayCount(id: String, timestamp: Long)
 
+    @Query("UPDATE songs SET lastPlayedAt = 0, playCount = 0 WHERE lastPlayedAt > 0 OR playCount > 0")
+    suspend fun clearPlaybackHistory()
+
     @Query("UPDATE songs SET title = :title, artist = :artist, thumbnailUrl = COALESCE(:thumbnailUrl, thumbnailUrl), durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END WHERE id = :id")
     suspend fun refreshMetadata(id: String, title: String, artist: String, thumbnailUrl: String?, durationMs: Long)
 
@@ -51,6 +61,24 @@ interface SongDao {
 
     @Query("SELECT * FROM songs WHERE playCount > 0 ORDER BY playCount DESC, lastPlayedAt DESC LIMIT :limit")
     fun observeMostPlayed(limit: Int = 20): Flow<List<SongEntity>>
+
+    @Query("SELECT COALESCE(SUM(playCount), 0) FROM songs")
+    fun observeTotalPlays(): Flow<Int>
+
+    @Query(
+        """
+        SELECT artist,
+               SUM(playCount) AS playCount,
+               COUNT(*) AS trackCount,
+               MAX(thumbnailUrl) AS thumbnailUrl
+        FROM songs
+        WHERE playCount > 0 AND artist != ''
+        GROUP BY artist
+        ORDER BY playCount DESC
+        LIMIT :limit
+        """
+    )
+    fun observeTopArtists(limit: Int = 15): Flow<List<ArtistPlayStat>>
 
     @Transaction
     suspend fun upsertPreservingState(song: SongEntity) {
@@ -149,6 +177,9 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE songId = :songId")
     suspend fun deleteBySongId(songId: String)
+
+    @Query("DELETE FROM downloads")
+    suspend fun clearAll()
 
     @Query(
         """

@@ -14,8 +14,8 @@ android {
         applicationId = "com.resovyn.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "4.0.0"
+        versionCode = 16
+        versionName = "4.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -23,11 +23,29 @@ android {
         }
     }
 
+    val releaseKeystorePath = System.getenv("RESOVYN_KEYSTORE_PATH")
+    val hasReleaseKeystore = !releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath).exists()
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = System.getenv("RESOVYN_KEYSTORE_PASSWORD").orEmpty()
+                keyAlias = System.getenv("RESOVYN_KEY_ALIAS").orEmpty()
+                keyPassword = System.getenv("RESOVYN_KEY_PASSWORD").orEmpty()
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

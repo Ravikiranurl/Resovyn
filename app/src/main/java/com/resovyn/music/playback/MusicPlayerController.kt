@@ -34,11 +34,21 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 @Serializable
-private data class PersistedQueueState(
+internal data class PersistedQueueState(
     val queue: List<Song> = emptyList(),
     val currentIndex: Int = 0,
     val sourceLabel: String = "Up Next",
     val positionMs: Long = 0L
+)
+
+/**
+ * Isolated high-frequency playback position flow so 500ms progress ticks never force
+ * recomposition of Home, Search, Library, Settings, or the outer navigation scaffold.
+ */
+data class PlaybackPositionState(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L
 )
 
 data class PlayerUiState(
@@ -48,9 +58,7 @@ data class PlayerUiState(
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
-    val bufferedPositionMs: Long = 0L,
+    val isVideoMode: Boolean = false,
     val shuffleEnabled: Boolean = false,
     val repeatMode: PlaybackRepeatMode = PlaybackRepeatMode.OFF,
     val playbackSpeed: Float = 1.0f,
@@ -84,6 +92,9 @@ class MusicPlayerController(
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
+    private val _position = MutableStateFlow(PlaybackPositionState())
+    val position: StateFlow<PlaybackPositionState> = _position.asStateFlow()
+
     private val songLookup = LinkedHashMap<String, Song>()
 
     private val playerListener = object : Player.Listener {
@@ -110,11 +121,9 @@ class MusicPlayerController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
-            _state.update {
-                it.copy(
-                    isBuffering = buffering,
-                    durationMs = resolveDuration(it.currentSong)
-                )
+            _state.update { it.copy(isBuffering = buffering) }
+            _position.update {
+                it.copy(durationMs = resolveDuration(_state.value.currentSong))
             }
             if (playbackState == Player.STATE_ENDED && pauseAfterTrack) {
                 cancelSleepTimer()
@@ -134,10 +143,10 @@ class MusicPlayerController(
             syncFromController()
             _state.value.currentSong?.let { song ->
                 if (song.id != prevId) {
+                    _position.update { it.copy(positionMs = 0L, durationMs = resolveDuration(song)) }
                     _state.update {
                         it.copy(
                             errorMessage = null,
-                            positionMs = 0L,
                             activeSourceLabel = if (song.isLocal) "On Device" else null
                         )
                     }
@@ -147,6 +156,7 @@ class MusicPlayerController(
                     scope.launch { repository.recordPlay(song) }
                 }
             }
+            saveQueueAsync()
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -160,7 +170,6 @@ class MusicPlayerController(
         override fun onPlayerError(error: PlaybackException) {
             val combinedMsg = error.cause?.message.orEmpty() + " " + error.message.orEmpty()
             if (combinedMsg.contains(ResovynPlaybackService.HLS_REDIRECT_MARKER)) {
-                // Silent instant swap to SoundCloud HLS MediaSource in ResovynPlaybackService
                 _state.update { it.copy(isBuffering = true, errorMessage = null) }
                 return
             }
@@ -223,7 +232,9 @@ class MusicPlayerController(
                     scope.launch {
                         val settings = repository.settings.first()
                         applySkipSilence(settings.skipSilence)
+                        applyLoudnessNormalization(settings.loudnessNormalization)
                         applyAudioQuality(settings.audioQuality)
+                        applyPlaybackSpeedInternal(settings.playbackSpeed)
                         applyEqSettings(settings.eqSettings)
                     }
                     pendingAction?.let { action ->
@@ -236,7 +247,7 @@ class MusicPlayerController(
         )
     }
 
-    fun playSong(song: Song, sourceLabel: String = "Quick Picks", loadRadio: Boolean = true) {
+    fun playSong(song: Song, sourceLabel: String = "Speed dial", loadRadio: Boolean = true) {
         val controller = mediaController
         if (controller == null) {
             pendingAction = { playSong(song, sourceLabel, loadRadio) }
@@ -244,15 +255,14 @@ class MusicPlayerController(
             return
         }
         songLookup[song.id] = song
-        val item = song.toMediaItem()
+        val item = song.toMediaItem(videoMode = _state.value.isVideoMode && !song.isLocal)
+        _position.value = PlaybackPositionState(positionMs = 0L, durationMs = song.durationMs)
         _state.update {
             it.copy(
                 currentSong = song,
                 queue = listOf(song),
                 queueSourceLabel = sourceLabel,
                 currentIndex = 0,
-                positionMs = 0L,
-                durationMs = song.durationMs,
                 errorMessage = null,
                 isBuffering = true
             )
@@ -273,13 +283,19 @@ class MusicPlayerController(
                     ?.let { radioSongs ->
                         if (radioSongs.isNotEmpty() && _state.value.currentSong?.id == song.id) {
                             radioSongs.forEach { songLookup[it.id] = it }
-                            val items = radioSongs.map { it.toMediaItem() }
+                            val items = radioSongs.map { it.toMediaItem(videoMode = _state.value.isVideoMode && !it.isLocal) }
                             controller.addMediaItems(items)
                             _state.update { st -> st.copy(queue = st.queue + radioSongs) }
                         }
                     }
             }
         }
+    }
+
+    fun playRandomSong(pool: List<Song>, sourceLabel: String = "Speed dial") {
+        if (pool.isEmpty()) return
+        val pick = pool.random()
+        playSong(pick, sourceLabel = sourceLabel, loadRadio = true)
     }
 
     fun playQueue(
@@ -299,16 +315,15 @@ class MusicPlayerController(
         val safeList = if (shuffle) songs.shuffled() else songs
         val safeIdx = if (shuffle) 0 else startIndex.coerceIn(0, safeList.lastIndex)
         safeList.forEach { songLookup[it.id] = it }
-        val items = safeList.map { it.toMediaItem() }
+        val items = safeList.map { it.toMediaItem(videoMode = _state.value.isVideoMode && !it.isLocal) }
 
+        _position.value = PlaybackPositionState(positionMs = 0L, durationMs = safeList[safeIdx].durationMs)
         _state.update {
             it.copy(
                 currentSong = safeList[safeIdx],
                 queue = safeList,
                 queueSourceLabel = sourceLabel,
                 currentIndex = safeIdx,
-                positionMs = 0L,
-                durationMs = safeList[safeIdx].durationMs,
                 errorMessage = null,
                 isBuffering = true
             )
@@ -316,6 +331,25 @@ class MusicPlayerController(
         controller.setMediaItems(items, safeIdx, 0L)
         controller.prepare()
         controller.play()
+    }
+
+    /**
+     * Switches the active track between Audio and Video mode while keeping playback position.
+     */
+    fun setVideoMode(enabled: Boolean) {
+        if (_state.value.isVideoMode == enabled) return
+        _state.update { it.copy(isVideoMode = enabled) }
+        val controller = mediaController ?: return
+        val currentSong = _state.value.currentSong ?: return
+        if (currentSong.isLocal) return
+        val idx = controller.currentMediaItemIndex
+        if (idx !in 0 until controller.mediaItemCount) return
+        val pos = controller.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = controller.isPlaying
+        controller.replaceMediaItem(idx, currentSong.toMediaItem(videoMode = enabled))
+        controller.seekTo(pos)
+        controller.prepare()
+        if (wasPlaying) controller.play()
     }
 
     fun addToQueueNext(song: Song) {
@@ -332,6 +366,7 @@ class MusicPlayerController(
             mutable.add(insertIndex.coerceIn(0, mutable.size), song)
             st.copy(queue = mutable)
         }
+        saveQueueAsync()
     }
 
     fun addToQueueEnd(song: Song) {
@@ -343,6 +378,7 @@ class MusicPlayerController(
         }
         controller.addMediaItem(song.toMediaItem())
         _state.update { it.copy(queue = it.queue + song) }
+        saveQueueAsync()
     }
 
     fun skipToQueueIndex(index: Int) {
@@ -360,6 +396,7 @@ class MusicPlayerController(
         if (index in 0 until controller.mediaItemCount && index != controller.currentMediaItemIndex) {
             controller.removeMediaItem(index)
             syncFromController()
+            saveQueueAsync()
         }
     }
 
@@ -369,6 +406,7 @@ class MusicPlayerController(
         if (fromIndex !in 0 until controller.mediaItemCount || toIndex !in 0 until controller.mediaItemCount) return
         controller.moveMediaItem(fromIndex, toIndex)
         syncFromController()
+        saveQueueAsync()
     }
 
     fun clearQueue() {
@@ -382,6 +420,7 @@ class MusicPlayerController(
             controller.removeMediaItems(0, currentIdx)
         }
         syncFromController()
+        saveQueueAsync()
     }
 
     fun togglePlayPause() {
@@ -419,7 +458,8 @@ class MusicPlayerController(
         val controller = mediaController ?: return
         val target = positionMs.coerceAtLeast(0L)
         controller.seekTo(target)
-        _state.update { it.copy(positionMs = target) }
+        _position.update { it.copy(positionMs = target) }
+        saveQueueAsync()
     }
 
     fun skipNext() {
@@ -455,15 +495,27 @@ class MusicPlayerController(
     }
 
     fun setPlaybackSpeed(speed: Float) {
+        val clamped = applyPlaybackSpeedInternal(speed)
+        scope.launch { repository.setPlaybackSpeed(clamped) }
+    }
+
+    private fun applyPlaybackSpeedInternal(speed: Float): Float {
         val clamped = speed.coerceIn(0.5f, 2.0f)
         mediaController?.setPlaybackSpeed(clamped)
         _state.update { it.copy(playbackSpeed = clamped) }
+        return clamped
     }
 
     fun applySkipSilence(enabled: Boolean) {
         val controller = mediaController ?: return
         val args = Bundle().apply { putBoolean(ResovynPlaybackService.ARG_ENABLED, enabled) }
         controller.sendCustomCommand(SessionCommand(ResovynPlaybackService.CMD_SET_SKIP_SILENCE, Bundle.EMPTY), args)
+    }
+
+    fun applyLoudnessNormalization(enabled: Boolean) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply { putBoolean(ResovynPlaybackService.ARG_ENABLED, enabled) }
+        controller.sendCustomCommand(SessionCommand(ResovynPlaybackService.CMD_SET_LOUDNESS_NORM, Bundle.EMPTY), args)
     }
 
     fun applyAudioQuality(quality: AudioQuality) {
@@ -473,15 +525,11 @@ class MusicPlayerController(
     }
 
     fun applyEqSettings(eq: EqSettings) {
+        // Emit directly once via zero-IPC bus; send command only when controller isn't connected yet
         PlaybackEffectsBus.emit(eq)
-        val controller = mediaController ?: return
-        val args = Bundle().apply {
-            putBoolean(ResovynPlaybackService.ARG_EQ_ENABLED, eq.enabled)
-            putString(ResovynPlaybackService.ARG_EQ_PRESET, eq.preset.name)
-            putFloatArray(ResovynPlaybackService.ARG_EQ_BANDS, eq.bandsDb.toFloatArray())
-            putInt(ResovynPlaybackService.ARG_EQ_BASS, eq.bassBoostPercent)
+        if (mediaController == null) {
+            pendingAction = { applyEqSettings(eq) }
         }
-        controller.sendCustomCommand(SessionCommand(ResovynPlaybackService.CMD_SET_EQ, Bundle.EMPTY), args)
     }
 
     fun setSleepTimer(option: SleepTimerOption) {
@@ -526,15 +574,17 @@ class MusicPlayerController(
         }
         val currentIdx = controller.currentMediaItemIndex
         val current = queue.getOrNull(currentIdx)
+        _position.value = PlaybackPositionState(
+            positionMs = controller.currentPosition.coerceAtLeast(0L),
+            bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L),
+            durationMs = resolveDuration(current)
+        )
         _state.update {
             it.copy(
                 queue = queue,
                 currentIndex = currentIdx,
                 currentSong = current,
                 isPlaying = controller.isPlaying,
-                durationMs = resolveDuration(current),
-                positionMs = controller.currentPosition.coerceAtLeast(0L),
-                bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L),
                 shuffleEnabled = controller.shuffleModeEnabled,
                 repeatMode = controller.repeatMode.toDomain()
             )
@@ -552,13 +602,11 @@ class MusicPlayerController(
             while (true) {
                 val controller = mediaController
                 if (controller != null) {
-                    _state.update {
-                        it.copy(
-                            positionMs = controller.currentPosition.coerceAtLeast(0L),
-                            bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L),
-                            durationMs = resolveDuration(it.currentSong)
-                        )
-                    }
+                    _position.value = PlaybackPositionState(
+                        positionMs = controller.currentPosition.coerceAtLeast(0L),
+                        bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L),
+                        durationMs = resolveDuration(_state.value.currentSong)
+                    )
                 }
                 delay(500L)
             }
@@ -571,9 +619,16 @@ class MusicPlayerController(
     }
 
     private fun prefetchNextInQueue() {
+        val controller = mediaController ?: return
         val st = _state.value
-        val nextIdx = st.currentIndex + 1
-        val nextSong = st.queue.getOrNull(nextIdx) ?: return
+        val nextIdx = controller.nextMediaItemIndex
+        val nextSong = if (nextIdx in st.queue.indices) {
+            st.queue[nextIdx]
+        } else if (!st.shuffleEnabled) {
+            st.queue.getOrNull(st.currentIndex + 1)
+        } else {
+            null
+        } ?: return
         if (nextSong.isLocal) return
         prefetchJob?.cancel()
         prefetchJob = scope.launch(Dispatchers.IO) {
@@ -591,11 +646,12 @@ class MusicPlayerController(
     private fun saveQueueAsync() {
         val st = _state.value
         if (st.queue.isEmpty() || st.currentIndex < 0) return
+        val (windowQueue, adjustedIdx) = windowQueueAroundIndex(st.queue, st.currentIndex, MAX_PERSISTED_QUEUE)
         val snapshot = PersistedQueueState(
-            queue = st.queue.take(50),
-            currentIndex = st.currentIndex.coerceIn(0, (st.queue.size.coerceAtMost(50) - 1).coerceAtLeast(0)),
+            queue = windowQueue,
+            currentIndex = adjustedIdx,
             sourceLabel = st.queueSourceLabel,
-            positionMs = (mediaController?.currentPosition ?: st.positionMs).coerceAtLeast(0L)
+            positionMs = (mediaController?.currentPosition ?: _position.value.positionMs).coerceAtLeast(0L)
         )
         saveQueueJob?.cancel()
         saveQueueJob = scope.launch(Dispatchers.IO) {
@@ -620,15 +676,16 @@ class MusicPlayerController(
                 restored.queue.forEach { songLookup[it.id] = it }
                 val items = restored.queue.map { it.toMediaItem() }
                 controller.setMediaItems(items, safeIdx, restored.positionMs)
-                // Show immediately in the mini-player paused without wasting network until user taps Play
+                _position.value = PlaybackPositionState(
+                    positionMs = restored.positionMs,
+                    durationMs = currentSong.durationMs
+                )
                 _state.update {
                     it.copy(
                         currentSong = currentSong,
                         queue = restored.queue,
                         queueSourceLabel = restored.sourceLabel,
                         currentIndex = safeIdx,
-                        positionMs = restored.positionMs,
-                        durationMs = currentSong.durationMs,
                         isPlaying = false,
                         isBuffering = false
                     )
@@ -637,7 +694,7 @@ class MusicPlayerController(
         }
     }
 
-    private fun Song.toMediaItem(): MediaItem {
+    private fun Song.toMediaItem(videoMode: Boolean = false): MediaItem {
         val uri = if (isLocal && !localUri.isNullOrBlank()) {
             Uri.parse(localUri)
         } else {
@@ -645,7 +702,8 @@ class MusicPlayerController(
                 videoId = id,
                 title = title,
                 artist = displayArtist,
-                durationMs = durationMs
+                durationMs = durationMs,
+                mode = if (videoMode) "video" else "audio"
             )
         }
         val metadata = MediaMetadata.Builder()
@@ -690,5 +748,28 @@ class MusicPlayerController(
 
     companion object {
         private const val MAX_AUTO_RETRIES = 2
+        const val MAX_PERSISTED_QUEUE = 50
+
+        /**
+         * Slices up to [maxSize] songs centered around [currentIndex] so playlists > 50 songs
+         * always restore the exact active track rather than jumping back to index 49.
+         */
+        internal fun <T> windowQueueAroundIndex(
+            queue: List<T>,
+            currentIndex: Int,
+            maxSize: Int = MAX_PERSISTED_QUEUE
+        ): Pair<List<T>, Int> {
+            if (queue.isEmpty()) return emptyList<T>() to 0
+            val safeIdx = currentIndex.coerceIn(0, queue.lastIndex)
+            if (queue.size <= maxSize) return queue to safeIdx
+            val half = maxSize / 2
+            var start = (safeIdx - half).coerceAtLeast(0)
+            var end = start + maxSize
+            if (end > queue.size) {
+                end = queue.size
+                start = (end - maxSize).coerceAtLeast(0)
+            }
+            return queue.subList(start, end) to (safeIdx - start)
+        }
     }
 }

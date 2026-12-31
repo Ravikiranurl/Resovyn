@@ -124,4 +124,17 @@ class EqualizerAudioProcessorTest {
         val rms = rmsSteadyState(out)
         assertTrue("Output should stay strong and non-zero (rms=$rms)", rms > 0.2 && rms <= 1.0)
     }
+
+    @Test
+    fun loudnessNormalization_attenuatesSignalWhenNegativeDbApplied() {
+        val rawProc = EqualizerAudioProcessor(EqSettings(enabled = false))
+        val normProc = EqualizerAudioProcessor(EqSettings(enabled = false))
+        normProc.updateLoudnessGainDb(-6.0)
+
+        val rawRms = rmsSteadyState(processStereoSine(rawProc, 1000.0, amplitude = 0.5))
+        val normRms = rmsSteadyState(processStereoSine(normProc, 1000.0, amplitude = 0.5))
+
+        val ratio = normRms / rawRms
+        assertTrue("Expected ~0.5x amplitude at -6 dB, got $ratio", ratio in 0.45..0.55)
+    }
 }
