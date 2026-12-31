@@ -53,7 +53,8 @@ data class ResolvedStream(
     val expiresAtMs: Long,
     val headers: Map<String, String> = emptyMap(),
     val sourceLabel: String = "Stream",
-    val isHls: Boolean = false
+    val isHls: Boolean = false,
+    val loudnessDb: Double? = null
 )
 
 class InnerTubeClient(
@@ -72,6 +73,7 @@ class InnerTubeClient(
     private val streamCache = ConcurrentHashMap<String, ResolvedStream>()
     private val failedUrlsByVideo = ConcurrentHashMap<String, MutableSet<String>>()
     private val ytFailedVideoIds = ConcurrentHashMap.newKeySet<String>()
+    private val ytConsecutiveFailures = java.util.concurrent.atomic.AtomicInteger(0)
     private val probeClient = httpClient.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
@@ -88,17 +90,21 @@ class InnerTubeClient(
     }
 
     /**
-     * Records a real ExoPlayer failure (e.g. HTTP 403 on open-ended playback) for a YouTube stream
-     * so retries immediately skip YouTube and fall through to SoundCloud/Audius.
+     * Records a real ExoPlayer HTTP failure (e.g. 403/401/410) for a YouTube stream
+     * so retries skip YouTube for that track and fall through to SoundCloud cleanly.
      */
     fun markYouTubePlaybackFailed(videoId: String) {
         if (videoId.isBlank()) return
         ytFailedVideoIds.add(videoId)
         streamCache.keys.removeIf { it.startsWith("${videoId}_") }
-        ytConsecutiveFailures++
-        if (ytConsecutiveFailures >= 2) {
-            ytBlockedUntilMs = System.currentTimeMillis() + 10 * 60_000L
+        if (ytConsecutiveFailures.incrementAndGet() >= 3) {
+            ytBlockedUntilMs = System.currentTimeMillis() + CIRCUIT_BREAKER_COOLDOWN_MS
         }
+    }
+
+    fun resetCircuitBreaker() {
+        ytConsecutiveFailures.set(0)
+        ytBlockedUntilMs = 0L
     }
 
     fun clearFailedUrls(videoId: String) {
