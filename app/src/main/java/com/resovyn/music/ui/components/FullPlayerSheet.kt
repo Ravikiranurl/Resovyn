@@ -2,6 +2,17 @@ package com.resovyn.music.ui.components
 
 import android.content.Intent
 import android.view.TextureView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -73,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -203,7 +215,7 @@ fun FullPlayerOverlay(
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(extra.surfaceContainerHigh)
-                        .clickable(onClick = onDismiss),
+                        .m3Clickable(pressedScale = 0.88f) { onDismiss() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -218,28 +230,45 @@ fun FullPlayerOverlay(
                     modifier = Modifier.weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Connected M3 Expressive segmented toggle
+                    // Connected M3 Expressive segmented toggle with animated color & spring press
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val audioSelected = !playerState.isVideoMode
+                        val audioBg by animateColorAsState(
+                            targetValue = if (audioSelected) extra.accent else extra.surfaceContainerHigh,
+                            animationSpec = ResovynMotion.effectsDefault(),
+                            label = "audioToggleBg"
+                        )
+                        val audioTint by animateColorAsState(
+                            targetValue = if (audioSelected) extra.onAccent else cs.onBackground,
+                            animationSpec = ResovynMotion.effectsDefault(),
+                            label = "audioToggleTint"
+                        )
+                        val videoBg by animateColorAsState(
+                            targetValue = if (!audioSelected) extra.accent else extra.surfaceContainerHigh,
+                            animationSpec = ResovynMotion.effectsDefault(),
+                            label = "videoToggleBg"
+                        )
+                        val videoTint by animateColorAsState(
+                            targetValue = if (!audioSelected) extra.onAccent else cs.onBackground,
+                            animationSpec = ResovynMotion.effectsDefault(),
+                            label = "videoToggleTint"
+                        )
                         Box(
                             modifier = Modifier
                                 .width(54.dp)
                                 .height(38.dp)
                                 .clip(RoundedCornerShape(topStart = 19.dp, bottomStart = 19.dp, topEnd = 6.dp, bottomEnd = 6.dp))
-                                .background(if (audioSelected) extra.accent else extra.surfaceContainerHigh)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSetVideoMode(false)
-                                },
+                                .background(audioBg)
+                                .m3Clickable(pressedScale = 0.90f) { onSetVideoMode(false) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Headphones,
                                 contentDescription = "Audio mode",
-                                tint = if (audioSelected) extra.onAccent else cs.onBackground,
+                                tint = audioTint,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -248,17 +277,14 @@ fun FullPlayerOverlay(
                                 .width(54.dp)
                                 .height(38.dp)
                                 .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 19.dp, bottomEnd = 19.dp))
-                                .background(if (!audioSelected) extra.accent else extra.surfaceContainerHigh)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSetVideoMode(true)
-                                },
+                                .background(videoBg)
+                                .m3Clickable(pressedScale = 0.90f) { onSetVideoMode(true) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.SmartDisplay,
                                 contentDescription = "Video mode",
-                                tint = if (!audioSelected) extra.onAccent else cs.onBackground,
+                                tint = videoTint,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -269,7 +295,7 @@ fun FullPlayerOverlay(
                 Spacer(Modifier.size(40.dp))
             }
 
-            // Center Stage: Artwork / Video / Lyrics / Sleep / Queue
+            // Center Stage: Animated fade-through between Artwork / Video / Lyrics / Sleep / Queue
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -277,9 +303,20 @@ fun FullPlayerOverlay(
                     .padding(vertical = 18.dp),
                 contentAlignment = Alignment.Center
             ) {
-                when (activeTab) {
-                    PlayerPanelTab.NONE -> {
-                        if (playerState.isVideoMode && !song.isLocal) {
+                val stageKey = if (activeTab == PlayerPanelTab.NONE) {
+                    if (playerState.isVideoMode && !song.isLocal) "VIDEO" else "AUDIO"
+                } else {
+                    activeTab.name
+                }
+                AnimatedContent(
+                    targetState = stageKey,
+                    transitionSpec = { ResovynMotion.fadeThrough() },
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                    label = "playerStage"
+                ) { stage ->
+                    when (stage) {
+                        "VIDEO" -> {
                             VideoStageCard(
                                 thumbnailUrl = song.highResThumbnailUrl,
                                 title = song.title,
@@ -288,42 +325,70 @@ fun FullPlayerOverlay(
                                 onTogglePlayPause = onTogglePlayPause,
                                 onToggleFullscreen = { isVideoFullscreen = !isVideoFullscreen }
                             )
-                        } else {
-                            ArtworkImage(
-                                url = song.highResThumbnailUrl,
-                                contentDescription = song.title,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1f),
-                                shape = RoundedCornerShape(18.dp),
-                                iconSize = 64.dp
+                        }
+                        "AUDIO" -> {
+                            val artworkScale by animateFloatAsState(
+                                targetValue = if (playerState.isPlaying) 1f else 0.92f,
+                                animationSpec = ResovynMotion.spatialDefault(),
+                                label = "artworkBreathingScale"
+                            )
+                            AnimatedContent(
+                                targetState = song.id to song.highResThumbnailUrl,
+                                transitionSpec = {
+                                    (fadeIn(tween(260, easing = ResovynMotion.EmphasizedDecelerate)) +
+                                        scaleIn(initialScale = 0.92f, animationSpec = ResovynMotion.spatialDefault()))
+                                        .togetherWith(
+                                            fadeOut(tween(140, easing = ResovynMotion.EmphasizedAccelerate)) +
+                                                scaleOut(targetScale = 0.94f, animationSpec = tween(140))
+                                        )
+                                },
+                                label = "playerArtwork"
+                            ) { (_, artUrl) ->
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ArtworkImage(
+                                        url = artUrl,
+                                        contentDescription = song.title,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .graphicsLayer {
+                                                scaleX = artworkScale
+                                                scaleY = artworkScale
+                                            },
+                                        shape = RoundedCornerShape(22.dp),
+                                        iconSize = 64.dp
+                                    )
+                                }
+                            }
+                        }
+                        PlayerPanelTab.LYRICS.name -> {
+                            LyricsPanelView(
+                                lyricsState = lyricsState,
+                                positionFlow = positionFlow,
+                                onSeek = onSeek
                             )
                         }
-                    }
-                    PlayerPanelTab.LYRICS -> {
-                        LyricsPanelView(
-                            lyricsState = lyricsState,
-                            positionFlow = positionFlow,
-                            onSeek = onSeek
-                        )
-                    }
-                    PlayerPanelTab.QUEUE -> {
-                        QueuePanelView(
-                            playerState = playerState,
-                            onSelectQueueIndex = onSelectQueueIndex,
-                            onMoveQueueItem = onMoveQueueItem,
-                            onRemoveQueueItem = onRemoveQueueItem,
-                            onClearQueue = onClearQueue
-                        )
-                    }
-                    PlayerPanelTab.SLEEP -> {
-                        SleepAndAudioPanel(
-                            playerState = playerState,
-                            skipSilence = skipSilence,
-                            onSetSpeed = onSetSpeed,
-                            onSetSleepTimer = onSetSleepTimer,
-                            onToggleSkipSilence = onToggleSkipSilence
-                        )
+                        PlayerPanelTab.QUEUE.name -> {
+                            QueuePanelView(
+                                playerState = playerState,
+                                onSelectQueueIndex = onSelectQueueIndex,
+                                onMoveQueueItem = onMoveQueueItem,
+                                onRemoveQueueItem = onRemoveQueueItem,
+                                onClearQueue = onClearQueue
+                            )
+                        }
+                        PlayerPanelTab.SLEEP.name -> {
+                            SleepAndAudioPanel(
+                                playerState = playerState,
+                                skipSilence = skipSilence,
+                                onSetSpeed = onSetSpeed,
+                                onSetSleepTimer = onSetSleepTimer,
+                                onToggleSkipSilence = onToggleSkipSilence
+                            )
+                        }
                     }
                 }
             }
@@ -334,36 +399,53 @@ fun FullPlayerOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = song.title,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.4).sp
-                        ),
-                        color = cs.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = song.displayArtist,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = extra.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                AnimatedContent(
+                    targetState = Triple(song.id, song.title, song.displayArtist),
+                    transitionSpec = { ResovynMotion.trackTextTransition() },
+                    modifier = Modifier.weight(1f),
+                    label = "fullPlayerTrackText"
+                ) { (_, title, artist) ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.4).sp
+                            ),
+                            color = cs.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = artist,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = extra.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                // Connected pill buttons: Share + Like
+                // Connected pill buttons: Share + Like with pop burst
+                val likeBg by animateColorAsState(
+                    targetValue = if (isLiked) extra.accent else extra.surfaceContainerHigh,
+                    animationSpec = ResovynMotion.effectsDefault(),
+                    label = "likeBg"
+                )
+                val likeTint by animateColorAsState(
+                    targetValue = if (isLiked) extra.onAccent else cs.onBackground,
+                    animationSpec = ResovynMotion.effectsDefault(),
+                    label = "likeTint"
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     Box(
                         modifier = Modifier
                             .size(width = 48.dp, height = 44.dp)
                             .clip(RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 6.dp, bottomEnd = 6.dp))
                             .background(extra.surfaceContainerHigh)
-                            .clickable {
+                            .m3Clickable(pressedScale = 0.88f) {
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(
@@ -386,17 +468,15 @@ fun FullPlayerOverlay(
                         modifier = Modifier
                             .size(width = 48.dp, height = 44.dp)
                             .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 22.dp, bottomEnd = 22.dp))
-                            .background(if (isLiked) extra.accent else extra.surfaceContainerHigh)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleLike()
-                            },
+                            .background(likeBg)
+                            .waterDropBurst(triggerKey = isLiked, popScale = 1.2f)
+                            .m3Clickable(pressedScale = 0.88f) { onToggleLike() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = if (isLiked) "Unlike" else "Like",
-                            tint = if (isLiked) extra.onAccent else cs.onBackground,
+                            tint = likeTint,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -434,7 +514,12 @@ fun FullPlayerOverlay(
 
             Spacer(Modifier.height(18.dp))
 
-            // Hero Transport Row: Circular Prev | Wide Accent "Play / Pause" Pill | Circular Next
+            // Hero Transport Row: Circular Prev | Morphing Accent "Play / Pause" Pill | Circular Next
+            val playPillCorner by animateDpAsState(
+                targetValue = if (playerState.isPlaying) 18.dp else 34.dp,
+                animationSpec = ResovynMotion.spatialDefault(),
+                label = "playPillCorner"
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -445,10 +530,7 @@ fun FullPlayerOverlay(
                         .size(66.dp)
                         .clip(CircleShape)
                         .background(extra.surfaceContainerHigh)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSkipPrevious()
-                        },
+                        .m3Clickable(pressedScale = 0.88f) { onSkipPrevious() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -463,39 +545,49 @@ fun FullPlayerOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .height(68.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(playPillCorner))
                         .background(extra.accent)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTogglePlayPause()
-                        },
+                        .m3Clickable(pressedScale = 0.94f) { onTogglePlayPause() },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (playerState.isBuffering && !playerState.isPlaying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(26.dp),
-                            strokeWidth = 2.6.dp,
-                            color = extra.onAccent
-                        )
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                                tint = extra.onAccent,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Text(
-                                text = if (playerState.isPlaying) "Pause" else "Play",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
+                    AnimatedContent(
+                        targetState = (playerState.isBuffering && !playerState.isPlaying) to playerState.isPlaying,
+                        transitionSpec = {
+                            (fadeIn(tween(180, easing = ResovynMotion.EmphasizedDecelerate)) +
+                                scaleIn(initialScale = 0.86f, animationSpec = ResovynMotion.spatialFast()))
+                                .togetherWith(
+                                    fadeOut(tween(100, easing = ResovynMotion.EmphasizedAccelerate)) +
+                                        scaleOut(targetScale = 0.86f, animationSpec = tween(100))
+                                )
+                        },
+                        label = "playPauseContent"
+                    ) { (loading, playing) ->
+                        if (loading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(26.dp),
+                                strokeWidth = 2.6.dp,
                                 color = extra.onAccent
                             )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (playing) "Pause" else "Play",
+                                    tint = extra.onAccent,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = if (playing) "Pause" else "Play",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = extra.onAccent
+                                )
+                            }
                         }
                     }
                 }
@@ -505,10 +597,7 @@ fun FullPlayerOverlay(
                         .size(66.dp)
                         .clip(CircleShape)
                         .background(extra.surfaceContainerHigh)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSkipNext()
-                        },
+                        .m3Clickable(pressedScale = 0.88f) { onSkipNext() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -522,7 +611,7 @@ fun FullPlayerOverlay(
 
             Spacer(Modifier.height(22.dp))
 
-            // Bottom Connected Utility Bar + Overflow Circle (matches Screenshots 3 & 4!)
+            // Bottom Connected Utility Bar + Overflow Circle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -556,10 +645,7 @@ fun FullPlayerOverlay(
                         contentDescription = "Shuffle",
                         active = playerState.shuffleEnabled,
                         shape = RoundedCornerShape(6.dp),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleShuffle()
-                        },
+                        onClick = onToggleShuffle,
                         modifier = Modifier.weight(1f)
                     )
                     UtilityBarButton(
@@ -579,10 +665,7 @@ fun FullPlayerOverlay(
                         contentDescription = "Repeat",
                         active = playerState.repeatMode != PlaybackRepeatMode.OFF,
                         shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCycleRepeat()
-                        },
+                        onClick = onCycleRepeat,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -592,7 +675,7 @@ fun FullPlayerOverlay(
                         .size(44.dp)
                         .clip(CircleShape)
                         .background(extra.surfaceContainerHigh)
-                        .clickable(onClick = onMoreOptions),
+                        .m3Clickable(pressedScale = 0.88f) { onMoreOptions() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -620,10 +703,15 @@ private fun ExpressiveSeekSection(
     val realProgress = if (pos.durationMs > 0L) {
         (pos.positionMs.toFloat() / pos.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val smoothProgress by animateFloatAsState(
+        targetValue = realProgress,
+        animationSpec = tween(durationMillis = 380, easing = ResovynMotion.StandardDecelerate),
+        label = "seekSmoothProgress"
+    )
     val bufferedProgress = if (pos.durationMs > 0L) {
         (pos.bufferedPositionMs.toFloat() / pos.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
-    val sliderValue = if (isSeeking) seekFraction else realProgress
+    val sliderValue = if (isSeeking) seekFraction else smoothProgress
     val displayPosMs = if (isSeeking) (seekFraction * pos.durationMs).toLong() else pos.positionMs
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -677,18 +765,28 @@ private fun UtilityBarButton(
 ) {
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
+    val bg by animateColorAsState(
+        targetValue = if (active) extra.accent else extra.surfaceContainerHigh,
+        animationSpec = ResovynMotion.effectsDefault(),
+        label = "utilityBg"
+    )
+    val tint by animateColorAsState(
+        targetValue = if (active) extra.onAccent else cs.onBackground,
+        animationSpec = ResovynMotion.effectsDefault(),
+        label = "utilityTint"
+    )
     Box(
         modifier = modifier
             .height(44.dp)
             .clip(shape)
-            .background(if (active) extra.accent else extra.surfaceContainerHigh)
-            .clickable(onClick = onClick),
+            .background(bg)
+            .m3Clickable(pressedScale = 0.89f) { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (active) extra.onAccent else cs.onBackground,
+            tint = tint,
             modifier = Modifier.size(20.dp)
         )
     }
@@ -809,39 +907,48 @@ private fun VideoStageCard(
                     )
                 }
 
-                if (showControls) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .clickable(onClick = onTogglePlayPause),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = Color.White,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .navigationBarsPadding()
-                            .padding(20.dp)
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .clickable(onClick = onToggleFullscreen),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FullscreenExit,
-                            contentDescription = "Exit fullscreen",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
+                AnimatedVisibility(
+                    visible = showControls,
+                    enter = fadeIn(tween(180, easing = ResovynMotion.EmphasizedDecelerate)) +
+                        scaleIn(initialScale = 0.88f, animationSpec = ResovynMotion.spatialFast()),
+                    exit = fadeOut(tween(140, easing = ResovynMotion.EmphasizedAccelerate)) +
+                        scaleOut(targetScale = 0.92f, animationSpec = tween(140))
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .m3Clickable(pressedScale = 0.88f) { onTogglePlayPause() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .navigationBarsPadding()
+                                .padding(20.dp)
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .m3Clickable(pressedScale = 0.88f) { onToggleFullscreen() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FullscreenExit,
+                                contentDescription = "Exit fullscreen",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 }
             }

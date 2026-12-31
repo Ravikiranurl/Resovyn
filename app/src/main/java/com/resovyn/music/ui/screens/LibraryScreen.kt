@@ -67,6 +67,7 @@ import com.resovyn.music.ui.components.ArtworkImage
 import com.resovyn.music.ui.components.EmptyStateView
 import com.resovyn.music.ui.components.SectionHeader
 import com.resovyn.music.ui.components.SongRow
+import com.resovyn.music.ui.components.m3Clickable
 import com.resovyn.music.ui.components.waterDropBounce
 import com.resovyn.music.ui.theme.LocalResovynColors
 
@@ -399,7 +400,7 @@ private fun LibraryMenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .m3Clickable(pressedScale = 0.98f) { onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -432,7 +433,7 @@ private fun PlaylistListRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .m3Clickable(pressedScale = 0.98f) { onClick() }
                 .padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

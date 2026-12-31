@@ -1,5 +1,6 @@
 package com.resovyn.music.ui.components
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,7 +24,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Material 3 Expressive thick bar seek slider matching the reference player screenshots:
- * - Thick rounded bar track (12dp height) with subtle buffered fill
+ * - Thick rounded bar track (12dp height, expanding to 16dp on drag) with subtle buffered fill
  * - Tall vertical rounded pill thumb in bright accent color
  * - Tiny endpoint dot inside the trailing end of the track
  */
@@ -44,13 +45,29 @@ fun ResovynSeekBar(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
 
+    val animTrackH by animateDpAsState(
+        targetValue = if (isDragging) 16.dp else 12.dp,
+        animationSpec = ResovynMotion.spatialFast(),
+        label = "seekTrackH"
+    )
+    val animThumbW by animateDpAsState(
+        targetValue = if (isDragging) 6.dp else 4.dp,
+        animationSpec = ResovynMotion.spatialFast(),
+        label = "seekThumbW"
+    )
+    val animThumbH by animateDpAsState(
+        targetValue = if (isDragging) 40.dp else 34.dp,
+        animationSpec = ResovynMotion.spatialFast(),
+        label = "seekThumbH"
+    )
+
     val displayed = (if (isDragging) dragFraction else progress).coerceIn(0f, 1f)
     val buffered = bufferedProgress.coerceIn(0f, 1f)
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(44.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures { offset ->
@@ -88,9 +105,9 @@ fun ResovynSeekBar(
     ) {
         val w = size.width
         val h = size.height
-        val tH = (if (isDragging) 14.dp else 12.dp).toPx()
-        val thumbW = (if (isDragging) 5.5.dp else 4.dp).toPx()
-        val thumbH = (if (isDragging) 38.dp else 34.dp).toPx()
+        val tH = animTrackH.toPx()
+        val thumbW = animThumbW.toPx()
+        val thumbH = animThumbH.toPx()
         val gap = 6.dp.toPx()
         val padX = thumbW / 2f + 1.dp.toPx()
         val usableW = (w - padX * 2f).coerceAtLeast(1f)
@@ -173,7 +190,11 @@ fun ResovynSlider(
     val frac = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     var isDragging by remember { mutableStateOf(false) }
 
-    val thumbRadius = if (isDragging) 8.5.dp else 6.5.dp
+    val thumbRadius by animateDpAsState(
+        targetValue = if (isDragging) 9.5.dp else 6.5.dp,
+        animationSpec = ResovynMotion.spatialFast(),
+        label = "eqThumbRadius"
+    )
 
     fun toValue(x: Float, width: Float): Float {
         val f = (x / width.coerceAtLeast(1f)).coerceIn(0f, 1f)

@@ -14,8 +14,8 @@ android {
         applicationId = "com.resovyn.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "4.2.1"
+        versionCode = 19
+        versionName = "4.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

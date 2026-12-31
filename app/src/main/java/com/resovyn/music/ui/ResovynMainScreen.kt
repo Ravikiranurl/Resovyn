@@ -1,6 +1,21 @@
 package com.resovyn.music.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,7 +78,9 @@ import com.resovyn.music.ui.components.FeedbackBottomSheet
 import com.resovyn.music.ui.components.FloatingMiniPlayer
 import com.resovyn.music.ui.components.FullPlayerOverlay
 import com.resovyn.music.ui.components.PlaylistPickerSheet
+import com.resovyn.music.ui.components.ResovynMotion
 import com.resovyn.music.ui.components.SongOptionsSheet
+import com.resovyn.music.ui.components.m3Clickable
 import com.resovyn.music.ui.screens.DetailScreen
 import com.resovyn.music.ui.screens.HomeScreen
 import com.resovyn.music.ui.screens.LibraryScreen
@@ -121,6 +139,10 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
     var showSpotifyImportDialog by remember { mutableStateOf(false) }
     var lastDetailRequest by remember { mutableStateOf<Pair<String, DetailType>?>(null) }
     var playerExpanded by remember { mutableStateOf(false) }
+    var lastPlayerState by remember { mutableStateOf(playerState) }
+    if (playerState.currentSong != null) {
+        lastPlayerState = playerState
+    }
 
     var optionSong by remember { mutableStateOf<Song?>(null) }
     var optionRemoveFromPlaylistId by remember { mutableStateOf<String?>(null) }
@@ -208,14 +230,28 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                             .background(Color.Transparent)
                             .then(if (isTablet) Modifier.navigationBarsPadding() else Modifier)
                     ) {
-                        FloatingMiniPlayer(
-                            playerState = playerState,
-                            positionFlow = viewModel.playbackPosition,
-                            onExpand = { playerExpanded = true },
-                            onTogglePlayPause = { viewModel.player.togglePlayPause() },
-                            onSkipNext = { viewModel.player.skipNext() },
-                            onSkipPrevious = { viewModel.player.skipPrevious() }
-                        )
+                        AnimatedVisibility(
+                            visible = playerState.currentSong != null,
+                            enter = slideInVertically(
+                                animationSpec = ResovynMotion.spatialDefault(),
+                                initialOffsetY = { it }
+                            ) + fadeIn(tween(200, easing = ResovynMotion.EmphasizedDecelerate)) +
+                                expandVertically(animationSpec = ResovynMotion.spatialDefault()),
+                            exit = slideOutVertically(
+                                animationSpec = tween(220, easing = ResovynMotion.EmphasizedAccelerate),
+                                targetOffsetY = { it }
+                            ) + fadeOut(tween(140)) +
+                                shrinkVertically(animationSpec = tween(220, easing = ResovynMotion.EmphasizedAccelerate))
+                        ) {
+                            FloatingMiniPlayer(
+                                playerState = lastPlayerState,
+                                positionFlow = viewModel.playbackPosition,
+                                onExpand = { playerExpanded = true },
+                                onTogglePlayPause = { viewModel.player.togglePlayPause() },
+                                onSkipNext = { viewModel.player.skipNext() },
+                                onSkipPrevious = { viewModel.player.skipPrevious() }
+                            )
+                        }
                         if (!isTablet) {
                             ExpressiveBottomBar(
                                 activeTab = activeTab,
@@ -226,73 +262,92 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                 }
             ) { innerPadding ->
                 val contentBottomPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
+                val destinationKey = when {
+                    showingSettings -> "settings"
+                    showingStatistics -> "statistics"
+                    showingDetail -> "detail"
+                    else -> activeTab.name
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
                 ) {
-                    when {
-                        showingSettings -> SettingsScreen(
-                            settings = settings.copy(eqSettings = eqState),
-                            downloadBytes = downloadTotalBytes,
-                            bottomPadding = contentBottomPadding,
-                            onThemeModeChange = viewModel::setThemeMode,
-                            onDynamicAccentChange = viewModel::setDynamicAccent,
-                            onAudioQualityChange = viewModel::setAudioQuality,
-                            onSkipSilenceChange = viewModel::setSkipSilence,
-                            onLoudnessNormChange = viewModel::setLoudnessNormalization,
-                            onHighRefreshRateChange = viewModel::setHighRefreshRate,
-                            onAutoplayRadioChange = viewModel::setAutoplayRadio,
-                            onClearDownloads = viewModel::clearAllDownloads,
-                            onClearLyricsCache = viewModel::clearLyricsCache,
-                            onClearHistory = viewModel::clearHistory,
-                            onSignInClick = { showingLogin = true },
-                            onSignOutClick = viewModel::signOutYouTube,
-                            onOpenEqualizer = { showEqSheet = true },
-                            onOpenFeedback = { showFeedbackSheet = true },
-                            onBack = { showingSettings = false }
-                        )
-
-                        showingStatistics -> StatisticsScreen(
-                            totalPlays = totalPlays,
-                            likedCount = likedSongs.size,
-                            mostPlayedSongs = mostPlayedSongs,
-                            topArtists = topArtists,
-                            bottomPadding = contentBottomPadding,
-                            onBack = { showingStatistics = false },
-                            onPlaySong = { songs, idx ->
-                                viewModel.player.playQueue(songs, idx, "Most played")
+                    AnimatedContent(
+                        targetState = destinationKey,
+                        transitionSpec = {
+                            val hierarchical = setOf("settings", "statistics", "detail")
+                            val toHier = targetState in hierarchical
+                            val fromHier = initialState in hierarchical
+                            when {
+                                toHier && !fromHier -> ResovynMotion.sharedAxisY(forward = true)
+                                !toHier && fromHier -> ResovynMotion.sharedAxisY(forward = false)
+                                else -> ResovynMotion.fadeThrough()
                             }
-                        )
+                        },
+                        label = "mainScreenTransition"
+                    ) { dest ->
+                        when (dest) {
+                            "settings" -> SettingsScreen(
+                                settings = settings.copy(eqSettings = eqState),
+                                downloadBytes = downloadTotalBytes,
+                                bottomPadding = contentBottomPadding,
+                                onThemeModeChange = viewModel::setThemeMode,
+                                onDynamicAccentChange = viewModel::setDynamicAccent,
+                                onAudioQualityChange = viewModel::setAudioQuality,
+                                onSkipSilenceChange = viewModel::setSkipSilence,
+                                onLoudnessNormChange = viewModel::setLoudnessNormalization,
+                                onHighRefreshRateChange = viewModel::setHighRefreshRate,
+                                onAutoplayRadioChange = viewModel::setAutoplayRadio,
+                                onClearDownloads = viewModel::clearAllDownloads,
+                                onClearLyricsCache = viewModel::clearLyricsCache,
+                                onClearHistory = viewModel::clearHistory,
+                                onSignInClick = { showingLogin = true },
+                                onSignOutClick = viewModel::signOutYouTube,
+                                onOpenEqualizer = { showEqSheet = true },
+                                onOpenFeedback = { showFeedbackSheet = true },
+                                onBack = { showingSettings = false }
+                            )
 
-                        showingDetail -> DetailScreen(
-                            detailState = detailState,
-                            currentSongId = playerState.currentSong?.id,
-                            isPlaying = playerState.isPlaying,
-                            downloadedIds = downloadedIds,
-                            bottomPadding = contentBottomPadding,
-                            onBack = { showingDetail = false },
-                            onRetry = {
-                                lastDetailRequest?.let { (id, type) -> viewModel.openRemoteDetail(id, type) }
-                            },
-                            onPlayAll = { songs, startIdx, label, shuffle ->
-                                viewModel.player.playQueue(songs, startIdx, label, shuffle)
-                            },
-                            onSongMore = { song ->
-                                optionSong = song
-                                val curDetail = detailState.data
-                                optionRemoveFromPlaylistId = if (curDetail?.isUserCreated == true) curDetail.id else null
-                            },
-                            onOpenAlbum = { albumId -> openRemoteDetail(albumId, DetailType.ALBUM) },
-                            onEditPlaylist = { id, name, desc -> editingPlaylist = Triple(id, name, desc) },
-                            onDeletePlaylist = { id ->
-                                viewModel.deletePlaylist(id)
-                                showingDetail = false
-                            }
-                        )
+                            "statistics" -> StatisticsScreen(
+                                totalPlays = totalPlays,
+                                likedCount = likedSongs.size,
+                                mostPlayedSongs = mostPlayedSongs,
+                                topArtists = topArtists,
+                                bottomPadding = contentBottomPadding,
+                                onBack = { showingStatistics = false },
+                                onPlaySong = { songs, idx ->
+                                    viewModel.player.playQueue(songs, idx, "Most played")
+                                }
+                            )
 
-                        else -> when (activeTab) {
-                            MainTab.HOME -> HomeScreen(
+                            "detail" -> DetailScreen(
+                                detailState = detailState,
+                                currentSongId = playerState.currentSong?.id,
+                                isPlaying = playerState.isPlaying,
+                                downloadedIds = downloadedIds,
+                                bottomPadding = contentBottomPadding,
+                                onBack = { showingDetail = false },
+                                onRetry = {
+                                    lastDetailRequest?.let { (id, type) -> viewModel.openRemoteDetail(id, type) }
+                                },
+                                onPlayAll = { songs, startIdx, label, shuffle ->
+                                    viewModel.player.playQueue(songs, startIdx, label, shuffle)
+                                },
+                                onSongMore = { song ->
+                                    optionSong = song
+                                    val curDetail = detailState.data
+                                    optionRemoveFromPlaylistId = if (curDetail?.isUserCreated == true) curDetail.id else null
+                                },
+                                onOpenAlbum = { albumId -> openRemoteDetail(albumId, DetailType.ALBUM) },
+                                onEditPlaylist = { id, name, desc -> editingPlaylist = Triple(id, name, desc) },
+                                onDeletePlaylist = { id ->
+                                    viewModel.deletePlaylist(id)
+                                    showingDetail = false
+                                }
+                            )
+
+                            MainTab.HOME.name -> HomeScreen(
                                 homeState = homeState,
                                 recentlyPlayed = recentlyPlayed,
                                 currentSongId = playerState.currentSong?.id,
@@ -321,7 +376,7 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                                 onRetry = { viewModel.loadHome(null) }
                             )
 
-                            MainTab.SEARCH -> SearchScreen(
+                            MainTab.SEARCH.name -> SearchScreen(
                                 searchState = searchState,
                                 recentSearches = settings.recentSearches,
                                 currentSongId = playerState.currentSong?.id,
@@ -342,7 +397,7 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                                 onOpenDetail = openRemoteDetail
                             )
 
-                            MainTab.LIBRARY -> LibraryScreen(
+                            MainTab.LIBRARY.name -> LibraryScreen(
                                 likedCount = likedSongs.size,
                                 downloadCount = downloadedSongs.size,
                                 playlists = playlists,
@@ -389,11 +444,28 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
             }
         }
 
-        // Full-screen Expressive Player Overlay
-        if (playerExpanded && playerState.currentSong != null) {
-            val currentSong = playerState.currentSong
+        // Full-screen Expressive Player Overlay with Material container slide + scale motion
+        AnimatedVisibility(
+            visible = playerExpanded && playerState.currentSong != null,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 380, easing = ResovynMotion.EmphasizedDecelerate),
+                initialOffsetY = { (it * 0.25f).toInt() }
+            ) + scaleIn(
+                initialScale = 0.94f,
+                animationSpec = tween(durationMillis = 380, easing = ResovynMotion.EmphasizedDecelerate)
+            ) + fadeIn(tween(durationMillis = 220, easing = ResovynMotion.EmphasizedDecelerate)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 260, easing = ResovynMotion.EmphasizedAccelerate),
+                targetOffsetY = { (it * 0.3f).toInt() }
+            ) + scaleOut(
+                targetScale = 0.95f,
+                animationSpec = tween(durationMillis = 240, easing = ResovynMotion.EmphasizedAccelerate)
+            ) + fadeOut(tween(durationMillis = 180, easing = ResovynMotion.EmphasizedAccelerate))
+        ) {
+            val activePlayerState = if (playerState.currentSong != null) playerState else lastPlayerState
+            val currentSong = activePlayerState.currentSong
             FullPlayerOverlay(
-                playerState = playerState,
+                playerState = activePlayerState,
                 positionFlow = viewModel.playbackPosition,
                 lyricsState = lyricsState,
                 eqSettings = eqState,
@@ -430,7 +502,17 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
             )
         }
 
-        if (showingLogin) {
+        AnimatedVisibility(
+            visible = showingLogin,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 340, easing = ResovynMotion.EmphasizedDecelerate),
+                initialOffsetY = { it / 3 }
+            ) + fadeIn(tween(220, easing = ResovynMotion.EmphasizedDecelerate)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = ResovynMotion.EmphasizedAccelerate),
+                targetOffsetY = { it / 3 }
+            ) + fadeOut(tween(150))
+        ) {
             YouTubeLoginScreen(
                 onBack = { showingLogin = false },
                 onLoginSuccess = { cookie ->
@@ -639,12 +721,32 @@ private fun ExpressiveNavRail(
             ) {
                 MainTab.entries.forEach { tab ->
                     val selected = activeTab == tab
-                    val tint = if (selected) extra.accent else extra.textMuted
+                    val tint by animateColorAsState(
+                        targetValue = if (selected) extra.accent else extra.textMuted,
+                        animationSpec = ResovynMotion.effectsDefault(),
+                        label = "railTint_${tab.name}"
+                    )
+                    val pillColor by animateColorAsState(
+                        targetValue = if (selected) extra.tonalPill else Color.Transparent,
+                        animationSpec = ResovynMotion.effectsDefault(),
+                        label = "railPillColor_${tab.name}"
+                    )
+                    val pillWidth by animateDpAsState(
+                        targetValue = if (selected) 52.dp else 20.dp,
+                        animationSpec = ResovynMotion.spatialFast(),
+                        label = "railPillWidth_${tab.name}"
+                    )
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.08f else 1f,
+                        animationSpec = ResovynMotion.spatialFast(),
+                        label = "railIconScale_${tab.name}"
+                    )
+
                     Column(
                         modifier = Modifier
                             .width(68.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectTab(tab) }
+                            .m3Clickable(pressedScale = 0.92f, haptic = false) { onSelectTab(tab) }
                             .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -652,17 +754,33 @@ private fun ExpressiveNavRail(
                         Box(
                             modifier = Modifier
                                 .width(52.dp)
-                                .height(30.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) extra.tonalPill else Color.Transparent),
+                                .height(30.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.label,
-                                tint = tint,
-                                modifier = Modifier.size(22.dp)
+                            Box(
+                                modifier = Modifier
+                                    .width(pillWidth)
+                                    .height(30.dp)
+                                    .clip(CircleShape)
+                                    .background(pillColor)
                             )
+                            Crossfade(
+                                targetState = selected,
+                                animationSpec = tween(160, easing = ResovynMotion.StandardEasing),
+                                label = "railIcon_${tab.name}"
+                            ) { isSel ->
+                                Icon(
+                                    imageVector = if (isSel) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    tint = tint,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        }
+                                )
+                            }
                         }
                         Text(
                             text = tab.label,
@@ -681,7 +799,8 @@ private fun ExpressiveNavRail(
 }
 
 /**
- * Clean 3-tab Material 3 Expressive bottom navigation bar matching the reference screenshots.
+ * Clean 3-tab Material 3 Expressive bottom navigation bar with animated pill indicator,
+ * icon morph crossfade, and spring press feedback.
  */
 @Composable
 private fun ExpressiveBottomBar(
@@ -707,12 +826,37 @@ private fun ExpressiveBottomBar(
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = activeTab == tab
-                val tint = if (selected) extra.accent else extra.textMuted
+                val tint by animateColorAsState(
+                    targetValue = if (selected) extra.accent else extra.textMuted,
+                    animationSpec = ResovynMotion.effectsDefault(),
+                    label = "navTint_${tab.name}"
+                )
+                val labelTint by animateColorAsState(
+                    targetValue = if (selected) extra.accent else cs.onSurfaceVariant,
+                    animationSpec = ResovynMotion.effectsDefault(),
+                    label = "navLabelTint_${tab.name}"
+                )
+                val pillColor by animateColorAsState(
+                    targetValue = if (selected) extra.tonalPill else Color.Transparent,
+                    animationSpec = ResovynMotion.effectsDefault(),
+                    label = "navPillColor_${tab.name}"
+                )
+                val pillWidth by animateDpAsState(
+                    targetValue = if (selected) 60.dp else 20.dp,
+                    animationSpec = ResovynMotion.spatialFast(),
+                    label = "navPillWidth_${tab.name}"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.08f else 1f,
+                    animationSpec = ResovynMotion.spatialFast(),
+                    label = "navIconScale_${tab.name}"
+                )
+
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onSelectTab(tab) }
+                        .m3Clickable(pressedScale = 0.93f, haptic = false) { onSelectTab(tab) }
                         .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -720,24 +864,40 @@ private fun ExpressiveBottomBar(
                     Box(
                         modifier = Modifier
                             .width(60.dp)
-                            .height(30.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) extra.tonalPill else Color.Transparent),
+                            .height(30.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = if (tab == MainTab.SEARCH) "Search (double-tap for keyboard)" else tab.label,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
+                        Box(
+                            modifier = Modifier
+                                .width(pillWidth)
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .background(pillColor)
                         )
+                        Crossfade(
+                            targetState = selected,
+                            animationSpec = tween(160, easing = ResovynMotion.StandardEasing),
+                            label = "navIcon_${tab.name}"
+                        ) { isSel ->
+                            Icon(
+                                imageVector = if (isSel) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = if (tab == MainTab.SEARCH) "Search (double-tap for keyboard)" else tab.label,
+                                tint = tint,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                        }
                     }
                     Text(
                         text = tab.label,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = if (selected) extra.accent else cs.onSurfaceVariant,
+                        color = labelTint,
                         maxLines = 1
                     )
                 }

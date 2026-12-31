@@ -289,7 +289,10 @@ fun ResovynTheme(
     val targetAccent = if (useDynamicAccent) dynamicAccentColor else DefaultAccent
     val animatedAccent by animateColorAsState(
         targetValue = targetAccent,
-        animationSpec = tween(durationMillis = 360),
+        animationSpec = tween(
+            durationMillis = 480,
+            easing = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+        ),
         label = "accentColor"
     )
 

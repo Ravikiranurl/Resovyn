@@ -127,18 +127,54 @@ fun EqualizerBars(
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
-    // Crisp zero-overhead static bars (zero continuous animation loops)
-    val heights = if (isPlaying) listOf(0.55f, 1.0f, 0.7f) else listOf(0.35f, 0.58f, 0.35f)
+    val barScales = if (isPlaying) {
+        val transition = rememberInfiniteTransition(label = "eqBars")
+        val b0 by transition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 0.95f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 420, easing = ResovynMotion.StandardEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "eq0"
+        )
+        val b1 by transition.animateFloat(
+            initialValue = 0.95f,
+            targetValue = 0.30f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 360, easing = ResovynMotion.StandardEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "eq1"
+        )
+        val b2 by transition.animateFloat(
+            initialValue = 0.40f,
+            targetValue = 0.88f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 480, easing = ResovynMotion.StandardEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "eq2"
+        )
+        listOf(b0, b1, b2)
+    } else {
+        listOf(0.32f, 0.52f, 0.32f)
+    }
+
     Row(
         modifier = modifier.height(14.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        heights.forEach { fraction ->
+        barScales.forEach { scale ->
             Box(
                 modifier = Modifier
                     .width(2.6.dp)
-                    .height((13f * fraction).dp)
+                    .height(13.dp)
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        scaleY = scale
+                    }
                     .clip(CircleShape)
                     .background(color)
             )

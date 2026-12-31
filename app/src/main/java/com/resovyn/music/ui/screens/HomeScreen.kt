@@ -1,5 +1,8 @@
 package com.resovyn.music.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -68,7 +73,9 @@ import com.resovyn.music.ui.components.ArtworkImage
 import com.resovyn.music.ui.components.EqualizerBars
 import com.resovyn.music.ui.components.ErrorStateView
 import com.resovyn.music.ui.components.LoadingShimmerCards
+import com.resovyn.music.ui.components.ResovynMotion
 import com.resovyn.music.ui.components.ScallopBadgeShape
+import com.resovyn.music.ui.components.m3Clickable
 import com.resovyn.music.ui.theme.LocalResovynColors
 
 /**
@@ -516,7 +523,7 @@ fun HomeScreen(
                     .size(44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(extra.tonalPill)
-                    .clickable(onClick = onOpenEqualizer),
+                    .m3Clickable(pressedScale = 0.88f) { onOpenEqualizer() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -532,8 +539,7 @@ fun HomeScreen(
                         .size(56.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(extra.tonalPill)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        .m3Clickable(pressedScale = 0.90f) {
                             onPlayQueue(allSongs.shuffled(), 0, "Shuffle all")
                         },
                     contentAlignment = Alignment.Center
@@ -585,7 +591,7 @@ private fun SpeedDialSection(
                     .height(28.dp)
                     .clip(CircleShape)
                     .background(extra.accent)
-                    .clickable(onClick = onPlayAll),
+                    .m3Clickable(pressedScale = 0.88f) { onPlayAll() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -642,7 +648,7 @@ private fun SpeedDialSection(
             }
         }
 
-        // Centered Pager Dots
+        // Centered Animated Expanding Pill Pager Dots
         if (pages.size > 1) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -651,12 +657,23 @@ private fun SpeedDialSection(
             ) {
                 repeat(pages.size) { idx ->
                     val active = pagerState.currentPage == idx
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (active) 22.dp else 6.dp,
+                        animationSpec = ResovynMotion.spatialFast(),
+                        label = "pagerDotW"
+                    )
+                    val dotColor by animateColorAsState(
+                        targetValue = if (active) extra.accent else extra.textMuted.copy(alpha = 0.4f),
+                        animationSpec = ResovynMotion.effectsDefault(),
+                        label = "pagerDotColor"
+                    )
                     Box(
                         modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .size(if (active) 7.dp else 6.dp)
+                            .padding(horizontal = 3.dp)
+                            .width(dotWidth)
+                            .height(6.dp)
                             .clip(CircleShape)
-                            .background(if (active) extra.accent else extra.textMuted.copy(alpha = 0.4f))
+                            .background(dotColor)
                     )
                 }
             }
@@ -676,7 +693,7 @@ private fun SpeedDialTile(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(extra.surfaceElevated)
-            .clickable(onClick = onClick)
+            .m3Clickable(pressedScale = 0.94f) { onClick() }
     ) {
         ArtworkImage(
             url = song.thumbnailUrl,
@@ -751,14 +768,27 @@ private fun DiceRandomTile(
     modifier: Modifier = Modifier
 ) {
     val extra = LocalResovynColors.current
+    var targetRotation by remember { mutableFloatStateOf(0f) }
+    val spin by animateFloatAsState(
+        targetValue = targetRotation,
+        animationSpec = ResovynMotion.superBounce(),
+        label = "diceSpin"
+    )
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(extra.tonalPill)
-            .clickable(onClick = onClick),
+            .m3Clickable(pressedScale = 0.91f) {
+                targetRotation += 90f
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize(0.56f)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize(0.56f)
+                .graphicsLayer { rotationZ = spin }
+        ) {
             val r = size.minDimension * 0.115f
             val dotColor = extra.accent
             val low = size.minDimension * 0.16f
@@ -781,11 +811,26 @@ private fun HomeCategoryChip(
 ) {
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
+    val bg by animateColorAsState(
+        targetValue = if (selected) extra.accent else extra.surfaceContainerHigh,
+        animationSpec = ResovynMotion.effectsDefault(),
+        label = "chipBg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) extra.onAccent else cs.onBackground,
+        animationSpec = ResovynMotion.effectsDefault(),
+        label = "chipText"
+    )
+    val corner by animateDpAsState(
+        targetValue = if (selected) 20.dp else 12.dp,
+        animationSpec = ResovynMotion.spatialFast(),
+        label = "chipCorner"
+    )
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) extra.accent else extra.surfaceContainerHigh)
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(corner))
+            .background(bg)
+            .m3Clickable(pressedScale = 0.92f) { onClick() }
             .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
         Text(
@@ -793,7 +838,7 @@ private fun HomeCategoryChip(
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) extra.onAccent else cs.onBackground,
+            color = textColor,
             maxLines = 1
         )
     }
@@ -969,7 +1014,8 @@ private fun HomeSquareSongCard(
     Column(
         modifier = Modifier
             .width(size)
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(16.dp))
+            .m3Clickable(pressedScale = 0.94f) { onClick() }
     ) {
         Box(
             modifier = Modifier
@@ -1024,7 +1070,8 @@ private fun HomeAlbumCard(
     Column(
         modifier = Modifier
             .width(size)
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(16.dp))
+            .m3Clickable(pressedScale = 0.94f) { onClick() }
     ) {
         ArtworkImage(
             url = item.thumbnailUrl,

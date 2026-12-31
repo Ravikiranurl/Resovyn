@@ -1,7 +1,16 @@
 package com.resovyn.music.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,9 +35,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -40,13 +52,14 @@ import com.resovyn.music.playback.PlaybackPositionState
 import com.resovyn.music.playback.PlayerUiState
 import com.resovyn.music.ui.theme.LocalResovynColors
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /**
- * Material 3 Expressive Floating Tonal Mini-Player matching the reference screenshots:
- * - Warm/cool dynamically tinted pill container
- * - Scalloped album art on the left
- * - Previous, circular accent Play/Pause, and Next controls on the right
- * - Isolated progress bar driven by playbackPosition StateFlow (zero parent recompositions!)
+ * Material 3 Expressive Floating Tonal Mini-Player with Google Material Motion:
+ * - Physical horizontal swipe-to-skip spring resistance
+ * - Cross-slide track title/artist transitions & artwork crossfade
+ * - Morphing Play/Pause icon & tactile spring press feedback
+ * - Smoothly interpolated progress bar driven by isolated playbackPosition StateFlow
  */
 @Composable
 fun FloatingMiniPlayer(
@@ -62,38 +75,48 @@ fun FloatingMiniPlayer(
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val dragOffsetX = remember { Animatable(0f) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
+            .graphicsLayer {
+                translationX = dragOffsetX.value
+            }
             .clip(RoundedCornerShape(30.dp))
             .background(extra.miniPlayerBackground)
             .pointerInput(song.id) {
-                var dragAccum = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { dragAccum = 0f },
-                    onHorizontalDrag = { _, delta -> dragAccum += delta },
+                    onHorizontalDrag = { _, delta ->
+                        val next = (dragOffsetX.value + delta * 0.55f).coerceIn(-96f, 96f)
+                        scope.launch { dragOffsetX.snapTo(next) }
+                    },
                     onDragEnd = {
+                        val end = dragOffsetX.value
                         when {
-                            dragAccum < -65f -> {
+                            end < -42f -> {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSkipNext()
                             }
-                            dragAccum > 65f -> {
+                            end > 42f -> {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSkipPrevious()
                             }
                         }
-                        dragAccum = 0f
+                        scope.launch {
+                            dragOffsetX.animateTo(0f, animationSpec = ResovynMotion.spatialDefault())
+                        }
                     },
-                    onDragCancel = { dragAccum = 0f }
+                    onDragCancel = {
+                        scope.launch {
+                            dragOffsetX.animateTo(0f, animationSpec = ResovynMotion.spatialDefault())
+                        }
+                    }
                 )
             }
-            .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onExpand()
-            }
+            .m3Clickable(pressedScale = 0.985f) { onExpand() }
     ) {
         Row(
             modifier = Modifier
@@ -101,33 +124,53 @@ fun FloatingMiniPlayer(
                 .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ArtworkImage(
-                url = song.thumbnailUrl,
-                contentDescription = song.title,
-                modifier = Modifier.size(46.dp),
-                shape = SoftScallopArtShape,
-                iconSize = 20.dp
-            )
+            AnimatedContent(
+                targetState = song.thumbnailUrl to song.id,
+                transitionSpec = {
+                    (fadeIn(tween(240, easing = ResovynMotion.EmphasizedDecelerate)) +
+                        scaleIn(initialScale = 0.88f, animationSpec = ResovynMotion.spatialFast()))
+                        .togetherWith(
+                            fadeOut(tween(120, easing = ResovynMotion.EmphasizedAccelerate)) +
+                                scaleOut(targetScale = 0.92f, animationSpec = tween(120))
+                        )
+                },
+                label = "miniArtwork"
+            ) { (url, _) ->
+                ArtworkImage(
+                    url = url,
+                    contentDescription = song.title,
+                    modifier = Modifier.size(46.dp),
+                    shape = SoftScallopArtShape,
+                    iconSize = 20.dp
+                )
+            }
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = cs.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = when {
-                        playerState.errorMessage != null -> playerState.errorMessage
-                        playerState.isBuffering && !playerState.isPlaying -> "Loading..."
-                        else -> song.displayArtist
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (playerState.errorMessage != null) cs.error else extra.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            AnimatedContent(
+                targetState = Triple(song.id, song.title, when {
+                    playerState.errorMessage != null -> playerState.errorMessage
+                    playerState.isBuffering && !playerState.isPlaying -> "Loading..."
+                    else -> song.displayArtist
+                }),
+                transitionSpec = { ResovynMotion.trackTextTransition() },
+                modifier = Modifier.weight(1f),
+                label = "miniTrackText"
+            ) { (_, title, subtitle) ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = cs.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (playerState.errorMessage != null) cs.error else extra.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Spacer(Modifier.width(4.dp))
@@ -140,10 +183,7 @@ fun FloatingMiniPlayer(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSkipPrevious()
-                        },
+                        .m3Clickable(pressedScale = 0.86f) { onSkipPrevious() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -159,25 +199,35 @@ fun FloatingMiniPlayer(
                         .size(42.dp)
                         .clip(CircleShape)
                         .background(extra.accent)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTogglePlayPause()
-                        },
+                        .m3Clickable(pressedScale = 0.88f) { onTogglePlayPause() },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (playerState.isBuffering && !playerState.isPlaying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = extra.onAccent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                            tint = extra.onAccent,
-                            modifier = Modifier.size(24.dp)
-                        )
+                    AnimatedContent(
+                        targetState = (playerState.isBuffering && !playerState.isPlaying) to playerState.isPlaying,
+                        transitionSpec = {
+                            (fadeIn(tween(150, easing = ResovynMotion.EmphasizedDecelerate)) +
+                                scaleIn(initialScale = 0.72f, animationSpec = ResovynMotion.spatialFast()))
+                                .togetherWith(
+                                    fadeOut(tween(90, easing = ResovynMotion.EmphasizedAccelerate)) +
+                                        scaleOut(targetScale = 0.72f, animationSpec = tween(90))
+                                )
+                        },
+                        label = "miniPlayIcon"
+                    ) { (loading, playing) ->
+                        if (loading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = extra.onAccent
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playing) "Pause" else "Play",
+                                tint = extra.onAccent,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 }
 
@@ -185,10 +235,7 @@ fun FloatingMiniPlayer(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSkipNext()
-                        },
+                        .m3Clickable(pressedScale = 0.86f) { onSkipNext() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -209,9 +256,14 @@ fun FloatingMiniPlayer(
 private fun MiniPlayerProgressBar(positionFlow: StateFlow<PlaybackPositionState>) {
     val pos by positionFlow.collectAsStateWithLifecycle()
     val extra = LocalResovynColors.current
-    val progress = if (pos.durationMs > 0L) {
+    val targetProgress = if (pos.durationMs > 0L) {
         (pos.positionMs.toFloat() / pos.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 420, easing = LinearOutSlowInEasing),
+        label = "miniProgress"
+    )
 
     Box(
         modifier = Modifier
@@ -224,7 +276,7 @@ private fun MiniPlayerProgressBar(positionFlow: StateFlow<PlaybackPositionState>
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(progress)
+                .fillMaxWidth(animatedProgress)
                 .height(2.5.dp)
                 .clip(CircleShape)
                 .background(extra.accent)
