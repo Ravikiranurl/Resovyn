@@ -54,7 +54,8 @@ data class ResolvedStream(
     val headers: Map<String, String> = emptyMap(),
     val sourceLabel: String = "Stream",
     val isHls: Boolean = false,
-    val loudnessDb: Double? = null
+    val loudnessDb: Double? = null,
+    val companionAudioUrl: String? = null
 )
 
 class InnerTubeClient(
@@ -81,7 +82,7 @@ class InnerTubeClient(
         .build()
 
     fun invalidateStreamCache(videoId: String, failedUrl: String? = null) {
-        streamCache.keys.removeIf { it.startsWith("${videoId}_") }
+        streamCache.keys.removeIf { it.startsWith("${videoId}_") || it == "video_$videoId" }
         if (!failedUrl.isNullOrBlank()) {
             val set = failedUrlsByVideo.getOrPut(videoId) { ConcurrentHashMap.newKeySet() }
             set.add(failedUrl)
@@ -95,7 +96,7 @@ class InnerTubeClient(
      */
     fun markYouTubePlaybackFailed(videoId: String) {
         if (videoId.isBlank()) return
-        streamCache.keys.removeIf { it.startsWith("${videoId}_") }
+        streamCache.keys.removeIf { it.startsWith("${videoId}_") || it == "video_$videoId" }
         ytConsecutiveFailures.incrementAndGet()
     }
 
@@ -791,20 +792,50 @@ class InnerTubeClient(
     }
 
     /**
-     * Resolves a progressive MP4 video+audio stream for the Full Player's Video mode toggle.
+     * Resolves a playable video stream for the Full Player's Video mode toggle:
+     * 1) Muxed progressive MP4 (`formats`)
+     * 2) Muxed HLS manifest (`hlsManifestUrl`)
+     * 3) Adaptive H.264 MP4 video + original-language AAC MP4 audio (`companionAudioUrl`)
      */
     suspend fun resolveVideoStream(videoId: String): ResolvedStream? = withContext(Dispatchers.IO) {
         val cacheKey = "video_$videoId"
         val now = System.currentTimeMillis()
-        streamCache[cacheKey]?.let { if (it.expiresAtMs > now + 60_000L) return@withContext it }
+        val excludedUrls: Set<String> = failedUrlsByVideo[videoId]?.toSet().orEmpty()
+        streamCache[cacheKey]?.let { cached ->
+            if (cached.expiresAtMs > now + 60_000L && cached.url !in excludedUrls) return@withContext cached
+        }
 
         val vd = ensureVisitorData()
+        var needsAuth = false
+        var timeoutFallback: ResolvedStream? = null
+
         for (profile in PLAYER_PROFILES) {
-            val stream = runCatching { fetchVideoWithProfile(videoId, profile, vd) }.getOrNull()
-            if (stream != null) {
-                streamCache[cacheKey] = stream
-                return@withContext stream
+            val attempt = runCatching { fetchVideoWithProfile(videoId, profile, vd, excludedUrls, useAuth = false) }
+                .getOrNull() ?: continue
+            if (attempt.stream != null) {
+                streamCache[cacheKey] = attempt.stream
+                return@withContext attempt.stream
             }
+            if (attempt.needsAuth) needsAuth = true
+            if (attempt.unprobedFallback != null && timeoutFallback == null) {
+                timeoutFallback = attempt.unprobedFallback
+            }
+        }
+
+        if (needsAuth && YouTubeAuth.hasValidSession(authCookie)) {
+            for (profile in PLAYER_PROFILES.take(2)) {
+                val attempt = runCatching { fetchVideoWithProfile(videoId, profile, vd, excludedUrls, useAuth = true) }
+                    .getOrNull() ?: continue
+                if (attempt.stream != null) {
+                    streamCache[cacheKey] = attempt.stream
+                    return@withContext attempt.stream
+                }
+            }
+        }
+
+        if (timeoutFallback != null && timeoutFallback.url !in excludedUrls) {
+            streamCache[cacheKey] = timeoutFallback
+            return@withContext timeoutFallback
         }
         null
     }
@@ -812,8 +843,10 @@ class InnerTubeClient(
     private fun fetchVideoWithProfile(
         videoId: String,
         profile: ClientProfile,
-        visitorId: String?
-    ): ResolvedStream? {
+        visitorId: String?,
+        excludedUrls: Set<String>,
+        useAuth: Boolean
+    ): StreamAttempt {
         val deviceCountry = java.util.Locale.getDefault().country
             .takeIf { it.length == 2 }?.uppercase() ?: "IN"
 
@@ -838,50 +871,176 @@ class InnerTubeClient(
             put("racyCheckOk", true)
         }
 
+        val cookie = if (useAuth) authCookie else null
+        val authHeader = if (useAuth) YouTubeAuth.buildAuthorizationHeader(cookie, profile.baseUrl) else null
+
         val request = Request.Builder()
             .url("${profile.baseUrl}/youtubei/v1/player?prettyPrint=false")
             .post(body.toString().toRequestBody(jsonMediaType))
             .header("User-Agent", profile.userAgent)
             .header("X-YouTube-Client-Name", profile.clientId)
             .header("X-YouTube-Client-Version", profile.clientVersion)
-            .apply { visitorId?.let { header("X-Goog-Visitor-Id", it) } }
+            .apply {
+                visitorId?.let { header("X-Goog-Visitor-Id", it) }
+                if (!cookie.isNullOrBlank() && !authHeader.isNullOrBlank()) {
+                    header("Cookie", cookie)
+                    header("Authorization", authHeader)
+                    header("X-Goog-AuthUser", "0")
+                }
+            }
             .build()
 
         httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
+            if (!response.isSuccessful) return StreamAttempt(error = "HTTP ${response.code}")
             val root = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
-            val status = root.obj("playabilityStatus")?.str("status")
-            if (status != null && status != "OK") return null
-            val streamingData = root.obj("streamingData") ?: return null
+            val playability = root.obj("playabilityStatus")
+            val status = playability?.str("status")
+            if (status != null && status != "OK") {
+                val reason = playability.str("reason").orEmpty()
+                val needsAuth = status == "LOGIN_REQUIRED" || status == "AGE_CHECK_REQUIRED" ||
+                    reason.contains("Sign in", ignoreCase = true)
+                return StreamAttempt(needsAuth = needsAuth, error = "$status $reason".trim())
+            }
+            val streamingData = root.obj("streamingData") ?: return StreamAttempt(error = "No streamingData")
             val expiresInSec = streamingData.str("expiresInSeconds")?.toLongOrNull() ?: 18_000L
+            val expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L
             val loudnessDb = extractLoudnessDb(root)
+            var timeoutFallback: ResolvedStream? = null
+
+            // 1. Progressive muxed MP4 (`formats`) — instant single-stream playback
+            data class VideoCandidate(val url: String, val mime: String, val bitrate: Int, val height: Int, val contentLength: Long)
             val progressive = streamingData.arr("formats").orEmpty()
                 .mapNotNull { el ->
                     val f = el.obj() ?: return@mapNotNull null
                     val mime = f.str("mimeType") ?: return@mapNotNull null
                     if (!mime.startsWith("video/")) return@mapNotNull null
                     val url = f.str("url") ?: return@mapNotNull null
-                    val bitrate = f.int("bitrate") ?: f.int("averageBitrate") ?: 0
-                    val contentLength = f.str("contentLength")?.toLongOrNull() ?: -1L
-                    AudioCandidate(url = url, mimeType = mime, bitrate = bitrate, contentLength = contentLength)
+                    if (url.isBlank() || url in excludedUrls) return@mapNotNull null
+                    VideoCandidate(
+                        url = url,
+                        mime = mime,
+                        bitrate = f.int("bitrate") ?: f.int("averageBitrate") ?: 0,
+                        height = f.int("height") ?: 0,
+                        contentLength = f.str("contentLength")?.toLongOrNull() ?: -1L
+                    )
                 }
-                .sortedByDescending { it.bitrate }
+                .sortedWith(
+                    compareByDescending<VideoCandidate> { it.mime.contains("video/mp4", ignoreCase = true) }
+                        .thenByDescending { it.height in 360..720 }
+                        .thenByDescending { it.bitrate }
+                )
 
-            for (picked in progressive.take(2)) {
-                if (verifyPlayableCandidate(picked, profile.userAgent)) {
-                    return ResolvedStream(
-                        url = picked.url,
-                        mimeType = picked.mimeType.substringBefore(";"),
-                        bitrate = picked.bitrate,
-                        contentLength = picked.contentLength,
-                        userAgent = profile.userAgent,
-                        expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L,
-                        sourceLabel = "YouTube Video",
-                        loudnessDb = loudnessDb
+            for (picked in progressive.take(3)) {
+                val probe = verifyPlayableUrl(picked.url, profile.userAgent, rangeHeader = "bytes=0-")
+                val resolved = ResolvedStream(
+                    url = picked.url,
+                    mimeType = picked.mime.substringBefore(";"),
+                    bitrate = picked.bitrate,
+                    contentLength = picked.contentLength,
+                    userAgent = profile.userAgent,
+                    expiresAtMs = expiresAtMs,
+                    sourceLabel = "YouTube Video",
+                    loudnessDb = loudnessDb
+                )
+                if (probe == ProbeResult.OK) return StreamAttempt(stream = resolved)
+                if (probe == ProbeResult.TIMEOUT && timeoutFallback == null) timeoutFallback = resolved
+            }
+
+            // 2. Muxed HLS manifest (`hlsManifestUrl`) — adaptive video+audio natively supported by Media3
+            val hlsUrl = streamingData.str("hlsManifestUrl")
+            if (!hlsUrl.isNullOrBlank() && hlsUrl !in excludedUrls) {
+                val hlsProbe = verifyPlayableUrl(hlsUrl, profile.userAgent, rangeHeader = "bytes=0-1024")
+                if (hlsProbe == ProbeResult.OK) {
+                    return StreamAttempt(
+                        stream = ResolvedStream(
+                            url = hlsUrl,
+                            mimeType = "application/x-mpegURL",
+                            bitrate = 1_500_000,
+                            contentLength = -1L,
+                            userAgent = profile.userAgent,
+                            expiresAtMs = expiresAtMs,
+                            sourceLabel = "YouTube Video",
+                            isHls = true,
+                            loudnessDb = loudnessDb
+                        )
                     )
                 }
             }
-            return null
+
+            // 3. Adaptive H.264 MP4 video + original-language AAC MP4 audio (played via MergingMediaSource)
+            val adaptive = streamingData.arr("adaptiveFormats").orEmpty()
+            val videoOnly = adaptive.mapNotNull { el ->
+                val f = el.obj() ?: return@mapNotNull null
+                val mime = f.str("mimeType") ?: return@mapNotNull null
+                if (!mime.startsWith("video/")) return@mapNotNull null
+                val url = f.str("url") ?: return@mapNotNull null
+                if (url.isBlank() || url in excludedUrls) return@mapNotNull null
+                VideoCandidate(
+                    url = url,
+                    mime = mime,
+                    bitrate = f.int("bitrate") ?: f.int("averageBitrate") ?: 0,
+                    height = f.int("height") ?: 0,
+                    contentLength = f.str("contentLength")?.toLongOrNull() ?: -1L
+                )
+            }.sortedWith(
+                compareByDescending<VideoCandidate> { it.mime.contains("video/mp4", true) && it.mime.contains("avc1", true) }
+                    .thenByDescending { it.mime.contains("video/mp4", true) }
+                    .thenByDescending { it.height in 360..720 }
+                    .thenByDescending { it.height }
+            )
+
+            val audioOnly = adaptive.mapNotNull { el ->
+                val f = el.obj() ?: return@mapNotNull null
+                val mime = f.str("mimeType") ?: return@mapNotNull null
+                if (!mime.startsWith("audio/")) return@mapNotNull null
+                val url = f.str("url") ?: return@mapNotNull null
+                if (url.isBlank() || url in excludedUrls) return@mapNotNull null
+                val audioTrack = f.obj("audioTrack")
+                val isDefault = audioTrack?.bool("audioIsDefault") ?: true
+                val isAutoDubbed = audioTrack?.bool("isAutoDubbed") ?: false
+                val trackId = audioTrack?.str("id").orEmpty()
+                val displayName = audioTrack?.str("displayName").orEmpty()
+                val isOriginal = audioTrack == null ||
+                    displayName.contains("original", ignoreCase = true) ||
+                    trackId.endsWith(".4") ||
+                    (isDefault && !isAutoDubbed)
+                AudioCandidate(
+                    url = url,
+                    mimeType = mime,
+                    bitrate = f.int("bitrate") ?: f.int("averageBitrate") ?: 0,
+                    contentLength = f.str("contentLength")?.toLongOrNull() ?: -1L,
+                    isOriginalTrack = isOriginal,
+                    isAutoDubbed = isAutoDubbed,
+                    isDefaultTrack = isDefault
+                )
+            }
+
+            val bestAudio = orderCandidates(audioOnly, AudioQuality.HIGH).firstOrNull()
+            if (bestAudio != null) {
+                for (vid in videoOnly.take(3)) {
+                    val vProbe = verifyPlayableUrl(vid.url, profile.userAgent, rangeHeader = "bytes=0-")
+                    val aProbe = if (vProbe == ProbeResult.OK) {
+                        verifyPlayableUrl(bestAudio.url, profile.userAgent, rangeHeader = "bytes=0-")
+                    } else vProbe
+                    if (vProbe == ProbeResult.OK && aProbe == ProbeResult.OK) {
+                        return StreamAttempt(
+                            stream = ResolvedStream(
+                                url = vid.url,
+                                mimeType = vid.mime.substringBefore(";"),
+                                bitrate = vid.bitrate,
+                                contentLength = vid.contentLength,
+                                userAgent = profile.userAgent,
+                                expiresAtMs = expiresAtMs,
+                                sourceLabel = "YouTube Video",
+                                loudnessDb = loudnessDb,
+                                companionAudioUrl = bestAudio.url
+                            )
+                        )
+                    }
+                }
+            }
+
+            return StreamAttempt(unprobedFallback = timeoutFallback, error = "No playable video format")
         }
     }
 

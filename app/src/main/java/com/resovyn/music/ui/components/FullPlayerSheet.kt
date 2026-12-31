@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -69,6 +70,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -82,6 +84,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.resovyn.music.domain.PlaybackRepeatMode
 import com.resovyn.music.domain.SleepTimerOption
@@ -92,6 +96,7 @@ import com.resovyn.music.playback.EqSettings
 import com.resovyn.music.playback.PlaybackPositionState
 import com.resovyn.music.playback.PlayerUiState
 import com.resovyn.music.playback.ResovynPlayerHolder
+import com.resovyn.music.playback.VideoPlaybackStatus
 import com.resovyn.music.ui.LyricsUiState
 import com.resovyn.music.ui.theme.LocalResovynColors
 import kotlinx.coroutines.flow.StateFlow
@@ -278,7 +283,9 @@ fun FullPlayerOverlay(
                             VideoStageCard(
                                 thumbnailUrl = song.highResThumbnailUrl,
                                 title = song.title,
+                                isPlaying = playerState.isPlaying,
                                 isFullscreen = isVideoFullscreen,
+                                onTogglePlayPause = onTogglePlayPause,
                                 onToggleFullscreen = { isVideoFullscreen = !isVideoFullscreen }
                             )
                         } else {
@@ -691,12 +698,163 @@ private fun UtilityBarButton(
 private fun VideoStageCard(
     thumbnailUrl: String?,
     title: String,
+    isPlaying: Boolean,
     isFullscreen: Boolean,
+    onTogglePlayPause: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
     val player by ResovynPlayerHolder.player.collectAsStateWithLifecycle()
+    val videoStatus by ResovynPlayerHolder.videoStatus.collectAsStateWithLifecycle()
+    val hasRenderedFrame by ResovynPlayerHolder.hasRenderedVideoFrame.collectAsStateWithLifecycle()
+    val videoAspectRatio by ResovynPlayerHolder.videoAspectRatio.collectAsStateWithLifecycle()
     val extra = LocalResovynColors.current
     val cs = MaterialTheme.colorScheme
+    val safeAspect = videoAspectRatio.coerceIn(0.6f, 2.4f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(safeAspect)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black)
+    ) {
+        ArtworkImage(
+            url = thumbnailUrl,
+            contentDescription = title,
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(14.dp),
+            iconSize = 48.dp
+        )
+
+        if (!isFullscreen) {
+            VideoTextureSurface(
+                player = player,
+                visible = hasRenderedFrame,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (videoStatus == VideoPlaybackStatus.LOADING && !hasRenderedFrame) {
+            VideoStatusPill(
+                text = "Loading video…",
+                showSpinner = true,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+            )
+        } else if (videoStatus == VideoPlaybackStatus.UNAVAILABLE) {
+            VideoStatusPill(
+                text = "Video unavailable · playing audio",
+                showSpinner = false,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+            )
+        }
+
+        if (hasRenderedFrame) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(extra.surfaceContainerHigh.copy(alpha = 0.85f))
+                    .clickable(onClick = onToggleFullscreen),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Fullscreen,
+                    contentDescription = "Fullscreen video",
+                    tint = cs.onBackground,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+
+    if (isFullscreen) {
+        Dialog(
+            onDismissRequest = onToggleFullscreen,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            var showControls by remember { mutableStateOf(true) }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable { showControls = !showControls },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(safeAspect),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ArtworkImage(
+                        url = thumbnailUrl,
+                        contentDescription = title,
+                        modifier = Modifier.fillMaxSize(),
+                        shape = RoundedCornerShape(0.dp),
+                        iconSize = 56.dp
+                    )
+                    VideoTextureSurface(
+                        player = player,
+                        visible = hasRenderedFrame,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (showControls) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable(onClick = onTogglePlayPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .navigationBarsPadding()
+                            .padding(20.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .clickable(onClick = onToggleFullscreen),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FullscreenExit,
+                            contentDescription = "Exit fullscreen",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoTextureSurface(
+    player: androidx.media3.common.Player?,
+    visible: Boolean,
+    modifier: Modifier = Modifier
+) {
     var textureRef by remember { mutableStateOf<TextureView?>(null) }
 
     DisposableEffect(player, textureRef) {
@@ -712,44 +870,44 @@ private fun VideoStageCard(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (isFullscreen) Modifier.fillMaxHeight(0.95f) else Modifier.aspectRatio(16f / 9f))
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black)
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).also { textureRef = it }
+        },
+        update = { tv ->
+            if (textureRef !== tv) textureRef = tv
+        },
+        modifier = modifier.alpha(if (visible) 1f else 0f)
+    )
+}
+
+@Composable
+private fun VideoStatusPill(
+    text: String,
+    showSpinner: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.68f))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Artwork backdrop while video frames warm up (or if track is audio-only)
-        ArtworkImage(
-            url = thumbnailUrl,
-            contentDescription = title,
-            modifier = Modifier.fillMaxSize(),
-            shape = RoundedCornerShape(14.dp),
-            iconSize = 48.dp
-        )
-        AndroidView(
-            factory = { ctx ->
-                TextureView(ctx).also { textureRef = it }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(10.dp)
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(extra.surfaceContainerHigh.copy(alpha = 0.85f))
-                .clickable(onClick = onToggleFullscreen),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Fullscreen,
-                contentDescription = "Toggle fullscreen",
-                tint = cs.onBackground,
-                modifier = Modifier.size(20.dp)
+        if (showSpinner) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(13.dp),
+                strokeWidth = 2.dp,
+                color = Color.White
             )
         }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            maxLines = 1
+        )
     }
 }
 

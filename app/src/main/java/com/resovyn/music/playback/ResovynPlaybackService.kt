@@ -13,6 +13,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -24,7 +25,11 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -74,34 +79,88 @@ object PlaybackEffectsBus {
     }
 }
 
+enum class VideoPlaybackStatus { IDLE, LOADING, PLAYING, UNAVAILABLE }
+
 /**
- * Lightweight in-process bridge exposing the active ExoPlayer instance for the Full Player's
- * Video Mode surface without spawning a duplicate audio session.
+ * Lightweight in-process bridge exposing the active ExoPlayer instance and video state for the
+ * Full Player's Video Mode surface without spawning a duplicate audio session.
  */
 object ResovynPlayerHolder {
     private val _player = MutableStateFlow<Player?>(null)
     val player: StateFlow<Player?> = _player.asStateFlow()
 
+    private val _videoStatus = MutableStateFlow(VideoPlaybackStatus.IDLE)
+    val videoStatus: StateFlow<VideoPlaybackStatus> = _videoStatus.asStateFlow()
+
+    private val _hasRenderedVideoFrame = MutableStateFlow(false)
+    val hasRenderedVideoFrame: StateFlow<Boolean> = _hasRenderedVideoFrame.asStateFlow()
+
+    private val _videoAspectRatio = MutableStateFlow(16f / 9f)
+    val videoAspectRatio: StateFlow<Float> = _videoAspectRatio.asStateFlow()
+
     fun set(player: Player?) {
         _player.value = player
+        if (player == null) {
+            resetVideoState()
+        }
+    }
+
+    fun prepareVideoLoading() {
+        _hasRenderedVideoFrame.value = false
+        _videoStatus.value = VideoPlaybackStatus.LOADING
+    }
+
+    fun setVideoStatus(status: VideoPlaybackStatus) {
+        _videoStatus.value = status
+    }
+
+    fun setHasRenderedVideoFrame(rendered: Boolean) {
+        _hasRenderedVideoFrame.value = rendered
+    }
+
+    fun setVideoAspectRatio(ratio: Float) {
+        if (ratio.isFinite() && ratio > 0f) {
+            _videoAspectRatio.value = ratio.coerceIn(0.6f, 2.4f)
+        }
+    }
+
+    fun resetVideoState() {
+        _hasRenderedVideoFrame.value = false
+        _videoStatus.value = VideoPlaybackStatus.IDLE
+        _videoAspectRatio.value = 16f / 9f
     }
 }
+
+private data class PendingHlsSwap(
+    val url: String,
+    val userAgent: String,
+    val isVideo: Boolean
+)
+
+private data class PendingMergedVideoSwap(
+    val videoUrl: String,
+    val audioUrl: String,
+    val userAgent: String
+)
 
 @OptIn(UnstableApi::class)
 class ResovynPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
+    private lateinit var defaultMediaSourceFactory: DefaultMediaSourceFactory
     private val audioEffects = AudioEffectsManager()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     @Volatile private var currentQuality: AudioQuality = AudioQuality.HIGH
     @Volatile private var loudnessNormEnabled: Boolean = true
+    @Volatile private var activeVideoSongId: String? = null
     private val lastResolvedUrl = ConcurrentHashMap<String, String>()
     private val lastResolvedSource = ConcurrentHashMap<String, String>()
     private val lastLoudnessDb = ConcurrentHashMap<String, Double>()
     private val forceRefreshNext = ConcurrentHashMap.newKeySet<String>()
-    private val pendingHlsSwap = ConcurrentHashMap<String, String>()
+    private val pendingHlsSwap = ConcurrentHashMap<String, PendingHlsSwap>()
+    private val pendingMergeVideoSwap = ConcurrentHashMap<String, PendingMergedVideoSwap>()
     private val likedIdsCache = ConcurrentHashMap.newKeySet<String>()
     private val queueJson = Json { ignoreUnknownKeys = true }
 
@@ -125,6 +184,10 @@ class ResovynPlaybackService : MediaSessionService() {
 
                 // Prefer completed offline download for instant audio offline playback
                 if (mode != "video") {
+                    if (activeVideoSongId == videoId) {
+                        activeVideoSongId = null
+                        ResovynPlayerHolder.resetVideoState()
+                    }
                     val localPath = runBlocking {
                         app.repository.downloadManager.getLocalFilePath(videoId)
                     }
@@ -136,19 +199,48 @@ class ResovynPlaybackService : MediaSessionService() {
                         return@Factory dataSpec.withUri(Uri.fromFile(File(localPath)))
                     }
                 } else {
+                    ResovynPlayerHolder.prepareVideoLoading()
                     val videoResolved = runBlocking {
                         app.repository.innerTube.resolveVideoStream(videoId)
                     }
                     if (videoResolved != null) {
+                        activeVideoSongId = videoId
                         lastResolvedUrl[videoId] = videoResolved.url
                         lastResolvedSource[videoId] = videoResolved.sourceLabel
-                        videoResolved.loudnessDb?.let { lastLoudnessDb[videoId] = it }
+                        if (videoResolved.loudnessDb != null) {
+                            lastLoudnessDb[videoId] = videoResolved.loudnessDb
+                        } else {
+                            lastLoudnessDb.remove(videoId)
+                        }
                         applyLoudnessFor(videoId)
                         PlaybackSourceBus.emit(videoId, videoResolved.sourceLabel)
+
+                        if (videoResolved.isHls) {
+                            pendingHlsSwap[videoId] = PendingHlsSwap(
+                                url = videoResolved.url,
+                                userAgent = videoResolved.userAgent,
+                                isVideo = true
+                            )
+                            throw IOException("$VIDEO_HLS_REDIRECT_MARKER:$videoId")
+                        }
+                        val companionAudio = videoResolved.companionAudioUrl
+                        if (!companionAudio.isNullOrBlank()) {
+                            pendingMergeVideoSwap[videoId] = PendingMergedVideoSwap(
+                                videoUrl = videoResolved.url,
+                                audioUrl = companionAudio,
+                                userAgent = videoResolved.userAgent
+                            )
+                            throw IOException("$VIDEO_MERGE_REDIRECT_MARKER:$videoId")
+                        }
+
                         return@Factory dataSpec.buildUpon()
                             .setUri(Uri.parse(videoResolved.url))
                             .setHttpRequestHeaders(mapOf("User-Agent" to videoResolved.userAgent))
                             .build()
+                    } else {
+                        activeVideoSongId = null
+                        ResovynPlayerHolder.setHasRenderedVideoFrame(false)
+                        ResovynPlayerHolder.setVideoStatus(VideoPlaybackStatus.UNAVAILABLE)
                     }
                 }
 
@@ -178,7 +270,11 @@ class ResovynPlaybackService : MediaSessionService() {
                 PlaybackSourceBus.emit(videoId, resolved.sourceLabel)
 
                 if (resolved.isHls) {
-                    pendingHlsSwap[videoId] = resolved.url
+                    pendingHlsSwap[videoId] = PendingHlsSwap(
+                        url = resolved.url,
+                        userAgent = resolved.userAgent,
+                        isVideo = false
+                    )
                     throw IOException("$HLS_REDIRECT_MARKER:$videoId")
                 }
 
@@ -218,21 +314,50 @@ class ResovynPlaybackService : MediaSessionService() {
             }
         }
 
+        defaultMediaSourceFactory = DefaultMediaSourceFactory(resolvingFactory)
+
         player = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
+            .setMediaSourceFactory(defaultMediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+            .apply {
+                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+            }
 
         ResovynPlayerHolder.set(player)
 
         player.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                ResovynPlayerHolder.setHasRenderedVideoFrame(true)
+                ResovynPlayerHolder.setVideoStatus(VideoPlaybackStatus.PLAYING)
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
+                        videoSize.height.toFloat()
+                    ResovynPlayerHolder.setVideoAspectRatio(ratio)
+                }
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val id = mediaItem?.mediaId
-                // Clear stale HLS redirects for previous tracks
+                // Clear stale redirects for previous tracks
                 pendingHlsSwap.keys.removeIf { it != id }
+                pendingMergeVideoSwap.keys.removeIf { it != id }
+                if (id != activeVideoSongId) {
+                    val itemMode = mediaItem?.localConfiguration?.uri?.getQueryParameter("mode")
+                    if (itemMode == "video") {
+                        activeVideoSongId = id
+                        ResovynPlayerHolder.prepareVideoLoading()
+                    } else {
+                        activeVideoSongId = null
+                        ResovynPlayerHolder.resetVideoState()
+                    }
+                }
                 if (id != null) {
                     applyLoudnessFor(id)
                     updateNotificationLikeButton(id)
@@ -244,21 +369,57 @@ class ResovynPlaybackService : MediaSessionService() {
                 val idx = player.currentMediaItemIndex
                 val currentItem = player.currentMediaItem ?: return
                 val videoId = currentItem.mediaId
-                val hlsUrl = pendingHlsSwap.remove(videoId)
-                if (hlsUrl != null && idx >= 0 && msg.contains(HLS_REDIRECT_MARKER)) {
+                val resumePos = player.currentPosition.coerceAtLeast(0L)
+                val shouldPlay = player.playWhenReady
+
+                val mergeSpec = pendingMergeVideoSwap.remove(videoId)
+                if (mergeSpec != null && idx >= 0 && msg.contains(VIDEO_MERGE_REDIRECT_MARKER)) {
                     serviceScope.launch {
-                        val hlsItem = MediaItem.Builder()
-                            .setMediaId(currentItem.mediaId)
-                            .setUri(Uri.parse(hlsUrl))
-                            .setMimeType(MimeTypes.APPLICATION_M3U8)
-                            .setMediaMetadata(currentItem.mediaMetadata)
+                        val videoHttpFactory = OkHttpDataSource.Factory(okHttp)
+                            .setUserAgent(mergeSpec.userAgent)
+                        val progressiveFactory = ProgressiveMediaSource.Factory(videoHttpFactory)
+                        val videoItem = currentItem.buildUpon()
+                            .setUri(Uri.parse(mergeSpec.videoUrl))
                             .build()
-                        player.replaceMediaItem(idx, hlsItem)
-                        player.prepare()
-                        player.play()
+                        val audioItem = MediaItem.Builder()
+                            .setMediaId("${currentItem.mediaId}_audio")
+                            .setUri(Uri.parse(mergeSpec.audioUrl))
+                            .build()
+                        val merged = MergingMediaSource(
+                            true,
+                            true,
+                            progressiveFactory.createMediaSource(videoItem),
+                            progressiveFactory.createMediaSource(audioItem)
+                        )
+                        activeVideoSongId = videoId
+                        ResovynPlayerHolder.prepareVideoLoading()
+                        swapCurrentMediaSourcePreservingQueue(idx, merged, resumePos, shouldPlay)
                     }
                     return
                 }
+
+                val hlsSpec = pendingHlsSwap.remove(videoId)
+                if (hlsSpec != null && idx >= 0 &&
+                    (msg.contains(VIDEO_HLS_REDIRECT_MARKER) || msg.contains(HLS_REDIRECT_MARKER))
+                ) {
+                    serviceScope.launch {
+                        val hlsHttpFactory = OkHttpDataSource.Factory(okHttp)
+                            .setUserAgent(hlsSpec.userAgent)
+                        val hlsItem = currentItem.buildUpon()
+                            .setUri(Uri.parse(hlsSpec.url))
+                            .setMimeType(MimeTypes.APPLICATION_M3U8)
+                            .build()
+                        val hlsSource = HlsMediaSource.Factory(hlsHttpFactory)
+                            .createMediaSource(hlsItem)
+                        if (hlsSpec.isVideo) {
+                            activeVideoSongId = videoId
+                            ResovynPlayerHolder.prepareVideoLoading()
+                        }
+                        swapCurrentMediaSourcePreservingQueue(idx, hlsSource, resumePos, shouldPlay)
+                    }
+                    return
+                }
+
                 val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                 val isYouTube = lastResolvedSource[videoId]?.startsWith("YouTube") == true
                 if (isYouTube && (httpStatus == 403 || httpStatus == 401 || httpStatus == 410 ||
@@ -346,8 +507,9 @@ class ResovynPlaybackService : MediaSessionService() {
                                 ?: AudioQuality.HIGH
                         }
                         CMD_INVALIDATE_AND_RETRY -> {
-                            val videoId = args.getString(ARG_VIDEO_ID)
-                                ?: player.currentMediaItem?.mediaId
+                            val currentItem = player.currentMediaItem
+                            val idx = player.currentMediaItemIndex
+                            val videoId = args.getString(ARG_VIDEO_ID) ?: currentItem?.mediaId
                             if (!videoId.isNullOrBlank()) {
                                 val badUrl = lastResolvedUrl.remove(videoId)
                                 val badSource = lastResolvedSource.remove(videoId)
@@ -357,8 +519,30 @@ class ResovynPlaybackService : MediaSessionService() {
                                 app.repository.innerTube.invalidateStreamCache(videoId, badUrl)
                                 forceRefreshNext.add(videoId)
                             }
-                            player.prepare()
-                            player.play()
+                            if (currentItem != null && idx >= 0 &&
+                                currentItem.localConfiguration?.uri?.scheme != RESOVYN_SCHEME &&
+                                !videoId.isNullOrBlank()
+                            ) {
+                                val resumePos = player.currentPosition.coerceAtLeast(0L)
+                                val mode = if (activeVideoSongId == videoId) "video" else "audio"
+                                val meta = currentItem.mediaMetadata
+                                val refreshedItem = currentItem.buildUpon()
+                                    .setUri(
+                                        buildStreamUri(
+                                            videoId = videoId,
+                                            title = meta.title?.toString().orEmpty(),
+                                            artist = meta.artist?.toString().orEmpty(),
+                                            mode = mode
+                                        )
+                                    )
+                                    .setMimeType(null)
+                                    .build()
+                                val refreshedSource = defaultMediaSourceFactory.createMediaSource(refreshedItem)
+                                swapCurrentMediaSourcePreservingQueue(idx, refreshedSource, resumePos, true)
+                            } else {
+                                player.prepare()
+                                player.play()
+                            }
                         }
                         CMD_SET_EQ -> {
                             val enabled = args.getBoolean(ARG_EQ_ENABLED, false)
@@ -434,6 +618,32 @@ class ResovynPlaybackService : MediaSessionService() {
             .build()
     }
 
+    private fun swapCurrentMediaSourcePreservingQueue(
+        idx: Int,
+        replacement: MediaSource,
+        resumePosMs: Long,
+        shouldPlay: Boolean
+    ) {
+        val count = player.mediaItemCount
+        if (idx !in 0 until count) {
+            player.setMediaSource(replacement, resumePosMs)
+            player.prepare()
+            player.playWhenReady = shouldPlay
+            return
+        }
+        val sources = ArrayList<MediaSource>(count)
+        for (i in 0 until count) {
+            if (i == idx) {
+                sources.add(replacement)
+            } else {
+                sources.add(defaultMediaSourceFactory.createMediaSource(player.getMediaItemAt(i)))
+            }
+        }
+        player.setMediaSources(sources, idx, resumePosMs)
+        player.prepare()
+        player.playWhenReady = shouldPlay
+    }
+
     private fun applyLoudnessFor(videoId: String) {
         if (!loudnessNormEnabled) {
             audioEffects.applyLoudnessNormalization(0.0)
@@ -473,6 +683,8 @@ class ResovynPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         serviceScope.cancel()
         pendingHlsSwap.clear()
+        pendingMergeVideoSwap.clear()
+        activeVideoSongId = null
         PlaybackSourceBus.clear()
         ResovynPlayerHolder.set(null)
         audioEffects.release()
@@ -488,6 +700,8 @@ class ResovynPlaybackService : MediaSessionService() {
         const val RESOVYN_SCHEME = "resovyn"
         const val RESOVYN_HOST = "stream"
         const val HLS_REDIRECT_MARKER = "RESOVYN_HLS_REDIRECT"
+        const val VIDEO_HLS_REDIRECT_MARKER = "RESOVYN_VIDEO_HLS_REDIRECT"
+        const val VIDEO_MERGE_REDIRECT_MARKER = "RESOVYN_VIDEO_MERGE_REDIRECT"
         const val CMD_SET_SKIP_SILENCE = "com.resovyn.music.SET_SKIP_SILENCE"
         const val CMD_SET_LOUDNESS_NORM = "com.resovyn.music.SET_LOUDNESS_NORM"
         const val CMD_SET_QUALITY = "com.resovyn.music.SET_QUALITY"

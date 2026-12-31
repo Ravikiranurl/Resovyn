@@ -169,7 +169,10 @@ class MusicPlayerController(
 
         override fun onPlayerError(error: PlaybackException) {
             val combinedMsg = error.cause?.message.orEmpty() + " " + error.message.orEmpty()
-            if (combinedMsg.contains(ResovynPlaybackService.HLS_REDIRECT_MARKER)) {
+            if (combinedMsg.contains(ResovynPlaybackService.HLS_REDIRECT_MARKER) ||
+                combinedMsg.contains(ResovynPlaybackService.VIDEO_HLS_REDIRECT_MARKER) ||
+                combinedMsg.contains(ResovynPlaybackService.VIDEO_MERGE_REDIRECT_MARKER)
+            ) {
                 _state.update { it.copy(isBuffering = true, errorMessage = null) }
                 return
             }
@@ -342,10 +345,24 @@ class MusicPlayerController(
         val controller = mediaController ?: return
         val currentSong = _state.value.currentSong ?: return
         if (currentSong.isLocal) return
+        if (enabled) {
+            ResovynPlayerHolder.prepareVideoLoading()
+        } else {
+            ResovynPlayerHolder.resetVideoState()
+        }
+        val pos = controller.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = controller.isPlaying || controller.playWhenReady
+        val queue = _state.value.queue
+        val stateIdx = _state.value.currentIndex
+        if (!enabled && queue.size > 1 && controller.mediaItemCount < queue.size && stateIdx in queue.indices) {
+            val items = queue.map { it.toMediaItem(videoMode = false) }
+            controller.setMediaItems(items, stateIdx, pos)
+            controller.prepare()
+            if (wasPlaying) controller.play()
+            return
+        }
         val idx = controller.currentMediaItemIndex
         if (idx !in 0 until controller.mediaItemCount) return
-        val pos = controller.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = controller.isPlaying
         controller.replaceMediaItem(idx, currentSong.toMediaItem(videoMode = enabled))
         controller.seekTo(pos)
         controller.prepare()
