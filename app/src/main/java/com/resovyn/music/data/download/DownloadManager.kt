@@ -10,21 +10,31 @@ import com.resovyn.music.domain.AudioQuality
 import com.resovyn.music.domain.DownloadInfo
 import com.resovyn.music.domain.DownloadState
 import com.resovyn.music.domain.Song
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class OfflineDownloadManager(
     private val context: Context,
@@ -41,6 +51,8 @@ class OfflineDownloadManager(
 
     private val downloadsDir: File
         get() = File(context.filesDir, "downloads").apply { if (!exists()) mkdirs() }
+
+    private val activeJobs = ConcurrentHashMap<String, Job>()
 
     private val _activeDownloads = MutableStateFlow<Map<String, DownloadInfo>>(emptyMap())
     val activeDownloads: StateFlow<Map<String, DownloadInfo>> = _activeDownloads.asStateFlow()
@@ -63,8 +75,8 @@ class OfflineDownloadManager(
             it + (song.id to DownloadInfo(song.id, DownloadState.DOWNLOADING, 0.02f))
         }
 
-        scope.launch {
-            runCatching {
+        val job = scope.launch {
+            try {
                 songDao.upsertPreservingState(SongEntity.fromDomain(song))
                 val resolved = innerTubeClient.resolveAudioStream(
                     videoId = song.id,
@@ -103,23 +115,35 @@ class OfflineDownloadManager(
                 _activeDownloads.update {
                     it + (song.id to DownloadInfo(song.id, DownloadState.COMPLETED, 1f, outFile.absolutePath, outFile.length()))
                 }
-            }.onFailure {
+            } catch (_: CancellationException) {
+                File(downloadsDir, "${song.id}.tmp").delete()
+                _activeDownloads.update { it - song.id }
+            } catch (_: Throwable) {
                 File(downloadsDir, "${song.id}.tmp").delete()
                 _activeDownloads.update {
                     it + (song.id to DownloadInfo(song.id, DownloadState.FAILED, 0f))
                 }
+            } finally {
+                activeJobs.remove(song.id)
             }
         }
+        activeJobs[song.id] = job
     }
 
-    private fun downloadProgressiveStream(
+    fun cancelDownload(songId: String) {
+        activeJobs.remove(songId)?.cancel()
+        File(downloadsDir, "$songId.tmp").delete()
+        _activeDownloads.update { it - songId }
+    }
+
+    private suspend fun downloadProgressiveStream(
         songId: String,
         url: String,
         userAgent: String,
         headers: Map<String, String>,
         expectedLength: Long,
         ext: String
-    ): File {
+    ): File = coroutineScope {
         val outFile = File(downloadsDir, "$songId.$ext")
         val tmpFile = File(downloadsDir, "$songId.tmp")
 
@@ -139,7 +163,7 @@ class OfflineDownloadManager(
             body.byteStream().use { input ->
                 FileOutputStream(tmpFile).use { output ->
                     val buffer = ByteArray(32 * 1024)
-                    while (true) {
+                    while (isActive) {
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
@@ -157,30 +181,25 @@ class OfflineDownloadManager(
                 }
             }
         }
+        if (!isActive) throw CancellationException("Cancelled")
         if (outFile.exists()) outFile.delete()
         if (!tmpFile.renameTo(outFile)) throw IllegalStateException("Failed to save download")
-        return outFile
+        outFile
     }
 
     /**
-     * Downloads HLS audio playlists (e.g. SoundCloud fMP4 AAC or MPEG-TS) into a single playable offline file.
+     * Downloads HLS audio playlists (including variant master playlists) concurrently (up to 4
+     * segments at a time) into a single playable offline file.
      */
-    private fun downloadHlsStream(
+    private suspend fun downloadHlsStream(
         songId: String,
         playlistUrl: String,
         userAgent: String,
         headers: Map<String, String>
-    ): File {
-        val baseHttpUrl = playlistUrl.toHttpUrlOrNull()
-        val req = Request.Builder()
-            .url(playlistUrl)
-            .header("User-Agent", userAgent)
-            .apply { headers.forEach { (k, v) -> header(k, v) } }
-            .build()
-        val m3u8 = httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HLS playlist error (${resp.code})")
-            resp.body?.string().orEmpty()
-        }
+    ): File = coroutineScope {
+        val resolvedPlaylistUrl = resolveMediaPlaylistUrl(playlistUrl, userAgent, headers)
+        val baseHttpUrl = resolvedPlaylistUrl.toHttpUrlOrNull()
+        val m3u8 = fetchText(resolvedPlaylistUrl, userAgent, headers)
 
         val lines = m3u8.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         val mapLine = lines.firstOrNull { it.startsWith("#EXT-X-MAP:") }
@@ -201,37 +220,82 @@ class OfflineDownloadManager(
             segmentUris.forEach { add(resolve(it)) }
         }
 
-        FileOutputStream(tmpFile).use { output ->
-            val buffer = ByteArray(32 * 1024)
-            allParts.forEachIndexed { idx, partUrl ->
-                val partReq = Request.Builder()
-                    .url(partUrl)
-                    .header("User-Agent", userAgent)
-                    .apply { headers.forEach { (k, v) -> header(k, v) } }
-                    .build()
-                httpClient.newCall(partReq).execute().use { partResp ->
-                    if (!partResp.isSuccessful) throw IllegalStateException("Segment error (${partResp.code})")
-                    partResp.body?.byteStream()?.use { input ->
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                        }
+        val sem = Semaphore(4)
+        val done = AtomicInteger(0)
+        val partBytes = allParts.mapIndexed { idx, partUrl ->
+            async(Dispatchers.IO) {
+                sem.withPermit {
+                    val partReq = Request.Builder()
+                        .url(partUrl)
+                        .header("User-Agent", userAgent)
+                        .apply { headers.forEach { (k, v) -> header(k, v) } }
+                        .build()
+                    val bytes = httpClient.newCall(partReq).execute().use { partResp ->
+                        if (!partResp.isSuccessful) throw IllegalStateException("Segment error (${partResp.code})")
+                        partResp.body?.bytes() ?: ByteArray(0)
                     }
+                    val progress = (done.incrementAndGet().toFloat() / allParts.size.toFloat()).coerceIn(0f, 1f)
+                    _activeDownloads.update {
+                        it + (songId to DownloadInfo(songId, DownloadState.DOWNLOADING, progress))
+                    }
+                    idx to bytes
                 }
-                val progress = ((idx + 1).toFloat() / allParts.size.toFloat()).coerceIn(0f, 1f)
-                _activeDownloads.update {
-                    it + (songId to DownloadInfo(songId, DownloadState.DOWNLOADING, progress))
-                }
+            }
+        }.awaitAll().sortedBy { it.first }
+
+        FileOutputStream(tmpFile).use { output ->
+            for ((_, bytes) in partBytes) {
+                output.write(bytes)
             }
         }
 
         if (outFile.exists()) outFile.delete()
         if (!tmpFile.renameTo(outFile)) throw IllegalStateException("Failed to finalize HLS download")
-        return outFile
+        outFile
+    }
+
+    private fun resolveMediaPlaylistUrl(
+        playlistUrl: String,
+        userAgent: String,
+        headers: Map<String, String>
+    ): String {
+        val text = fetchText(playlistUrl, userAgent, headers)
+        if (!text.contains("#EXT-X-STREAM-INF")) return playlistUrl
+        val base = playlistUrl.toHttpUrlOrNull()
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        var bestBandwidth = -1
+        var bestUri: String? = null
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
+            if (line.startsWith("#EXT-X-STREAM-INF")) {
+                val bw = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val next = lines.getOrNull(i + 1)
+                if (next != null && !next.startsWith("#") && bw >= bestBandwidth) {
+                    bestBandwidth = bw
+                    bestUri = if (next.startsWith("http://") || next.startsWith("https://")) next
+                    else base?.resolve(next)?.toString() ?: next
+                }
+            }
+            i++
+        }
+        return bestUri ?: playlistUrl
+    }
+
+    private fun fetchText(url: String, userAgent: String, headers: Map<String, String>): String {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        return httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("HLS playlist error (${resp.code})")
+            resp.body?.string().orEmpty()
+        }
     }
 
     suspend fun removeDownload(songId: String) {
+        cancelDownload(songId)
         downloadDao.getBySongId(songId)?.let { entity ->
             File(entity.filePath).delete()
         }
@@ -240,7 +304,10 @@ class OfflineDownloadManager(
     }
 
     suspend fun clearAllDownloads() {
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
         downloadsDir.listFiles()?.forEach { it.delete() }
+        downloadDao.clearAll()
         _activeDownloads.value = emptyMap()
     }
 }

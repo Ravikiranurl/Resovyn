@@ -1,23 +1,7 @@
 package com.resovyn.music.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,13 +26,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -68,30 +48,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.resovyn.music.domain.DetailType
 import com.resovyn.music.domain.Song
+import com.resovyn.music.ui.components.AccountMenuDialog
 import com.resovyn.music.ui.components.CreatePlaylistDialog
 import com.resovyn.music.ui.components.EqualizerBottomSheet
 import com.resovyn.music.ui.components.FeedbackBottomSheet
 import com.resovyn.music.ui.components.FloatingMiniPlayer
 import com.resovyn.music.ui.components.FullPlayerOverlay
 import com.resovyn.music.ui.components.PlaylistPickerSheet
-import com.resovyn.music.ui.components.ResovynMotion
 import com.resovyn.music.ui.components.SongOptionsSheet
-import com.resovyn.music.ui.components.waterDropBounce
-import com.resovyn.music.ui.components.waterDropBurst
 import com.resovyn.music.ui.screens.DetailScreen
 import com.resovyn.music.ui.screens.HomeScreen
 import com.resovyn.music.ui.screens.LibraryScreen
 import com.resovyn.music.ui.screens.SearchScreen
 import com.resovyn.music.ui.screens.SettingsScreen
+import com.resovyn.music.ui.screens.StatisticsScreen
 import com.resovyn.music.ui.screens.YouTubeLoginScreen
 import com.resovyn.music.ui.theme.LocalResovynColors
 
@@ -102,8 +79,7 @@ private enum class MainTab(
 ) {
     HOME("Home", Icons.Rounded.Home, Icons.Outlined.Home),
     SEARCH("Search", Icons.Rounded.Search, Icons.Outlined.Search),
-    LIBRARY("Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
-    SETTINGS("Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+    LIBRARY("Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic)
 }
 
 @Composable
@@ -118,6 +94,9 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
     val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
     val likedIds by viewModel.likedIds.collectAsStateWithLifecycle()
     val recentlyPlayed by viewModel.recentlyPlayed.collectAsStateWithLifecycle()
+    val mostPlayedSongs by viewModel.mostPlayedSongs.collectAsStateWithLifecycle()
+    val totalPlays by viewModel.totalPlays.collectAsStateWithLifecycle()
+    val topArtists by viewModel.topArtists.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val downloadedSongs by viewModel.downloadedSongs.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
@@ -132,6 +111,9 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
     var searchFocusTrigger by remember { mutableIntStateOf(0) }
     var lastSearchTapMs by remember { mutableLongStateOf(0L) }
     var showingDetail by remember { mutableStateOf(false) }
+    var showingSettings by remember { mutableStateOf(false) }
+    var showingStatistics by remember { mutableStateOf(false) }
+    var showingAccountMenu by remember { mutableStateOf(false) }
     var showingLogin by remember { mutableStateOf(false) }
     var showEqSheet by remember { mutableStateOf(false) }
     var showFeedbackSheet by remember { mutableStateOf(false) }
@@ -152,36 +134,37 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
         }
     }
 
-    BackHandler(enabled = showingLogin) {
-        showingLogin = false
-    }
-    BackHandler(enabled = !showingLogin && playerExpanded) {
-        playerExpanded = false
-    }
-    BackHandler(enabled = !showingLogin && !playerExpanded && showingDetail) {
+    BackHandler(enabled = showingLogin) { showingLogin = false }
+    BackHandler(enabled = !showingLogin && playerExpanded) { playerExpanded = false }
+    BackHandler(enabled = !showingLogin && !playerExpanded && showingSettings) { showingSettings = false }
+    BackHandler(enabled = !showingLogin && !playerExpanded && !showingSettings && showingStatistics) { showingStatistics = false }
+    BackHandler(enabled = !showingLogin && !playerExpanded && !showingSettings && !showingStatistics && showingDetail) {
         showingDetail = false
     }
 
     val openRemoteDetail: (String, DetailType) -> Unit = { id, type ->
         lastDetailRequest = id to type
+        showingSettings = false
+        showingStatistics = false
         showingDetail = true
         viewModel.openRemoteDetail(id, type)
     }
 
     val handleTabSelect: (MainTab) -> Unit = { tab ->
+        showingDetail = false
+        showingSettings = false
+        showingStatistics = false
         if (tab == MainTab.SEARCH) {
             val now = android.os.SystemClock.uptimeMillis()
             val isDoubleTap = (now - lastSearchTapMs) in 1L..420L
             lastSearchTapMs = now
             activeTab = MainTab.SEARCH
-            showingDetail = false
             if (isDoubleTap) {
                 searchFocusTrigger++
             }
         } else {
             lastSearchTapMs = 0L
             activeTab = tab
-            showingDetail = false
         }
     }
 
@@ -193,9 +176,8 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
         val isTablet = maxWidth >= 600.dp
 
         Row(modifier = Modifier.fillMaxSize()) {
-            // Adaptive Floating Capsule Navigation Rail on Tablets, Foldables & Landscape
             if (isTablet) {
-                CrispNavRail(
+                ExpressiveNavRail(
                     activeTab = activeTab,
                     onSelectTab = handleTabSelect
                 )
@@ -210,9 +192,9 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                         hostState = snackbarHostState,
                         modifier = Modifier.padding(
                             bottom = if (playerState.currentSong != null) {
-                                if (isTablet) 86.dp else 160.dp
+                                if (isTablet) 86.dp else 156.dp
                             } else {
-                                if (isTablet) 24.dp else 88.dp
+                                if (isTablet) 24.dp else 86.dp
                             }
                         )
                     )
@@ -221,19 +203,19 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(androidx.compose.ui.graphics.Color.Transparent)
-                            .then(if (isTablet) Modifier.navigationBarsPadding() else Modifier),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .background(Color.Transparent)
+                            .then(if (isTablet) Modifier.navigationBarsPadding() else Modifier)
                     ) {
                         FloatingMiniPlayer(
                             playerState = playerState,
+                            positionFlow = viewModel.playbackPosition,
                             onExpand = { playerExpanded = true },
                             onTogglePlayPause = { viewModel.player.togglePlayPause() },
                             onSkipNext = { viewModel.player.skipNext() },
                             onSkipPrevious = { viewModel.player.skipPrevious() }
                         )
                         if (!isTablet) {
-                            CrispBottomBar(
+                            ExpressiveBottomBar(
                                 activeTab = activeTab,
                                 onSelectTab = handleTabSelect
                             )
@@ -241,17 +223,47 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                     }
                 }
             ) { innerPadding ->
-                val contentBottomPadding = PaddingValues(
-                    bottom = innerPadding.calculateBottomPadding()
-                )
+                val contentBottomPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
                 ) {
-                    val currentTab = if (showingDetail) null else activeTab
-                    if (currentTab == null) {
-                        DetailScreen(
+                    when {
+                        showingSettings -> SettingsScreen(
+                            settings = settings.copy(eqSettings = eqState),
+                            downloadBytes = downloadTotalBytes,
+                            bottomPadding = contentBottomPadding,
+                            onThemeModeChange = viewModel::setThemeMode,
+                            onDynamicAccentChange = viewModel::setDynamicAccent,
+                            onAudioQualityChange = viewModel::setAudioQuality,
+                            onSkipSilenceChange = viewModel::setSkipSilence,
+                            onLoudnessNormChange = viewModel::setLoudnessNormalization,
+                            onHighRefreshRateChange = viewModel::setHighRefreshRate,
+                            onAutoplayRadioChange = viewModel::setAutoplayRadio,
+                            onClearDownloads = viewModel::clearAllDownloads,
+                            onClearLyricsCache = viewModel::clearLyricsCache,
+                            onClearHistory = viewModel::clearHistory,
+                            onSignInClick = { showingLogin = true },
+                            onSignOutClick = viewModel::signOutYouTube,
+                            onOpenEqualizer = { showEqSheet = true },
+                            onOpenFeedback = { showFeedbackSheet = true },
+                            onBack = { showingSettings = false }
+                        )
+
+                        showingStatistics -> StatisticsScreen(
+                            totalPlays = totalPlays,
+                            likedCount = likedSongs.size,
+                            mostPlayedSongs = mostPlayedSongs,
+                            topArtists = topArtists,
+                            bottomPadding = contentBottomPadding,
+                            onBack = { showingStatistics = false },
+                            onPlaySong = { songs, idx ->
+                                viewModel.player.playQueue(songs, idx, "Most played")
+                            }
+                        )
+
+                        showingDetail -> DetailScreen(
                             detailState = detailState,
                             currentSongId = playerState.currentSong?.id,
                             isPlaying = playerState.isPlaying,
@@ -276,8 +288,8 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                                 showingDetail = false
                             }
                         )
-                    } else {
-                        when (currentTab) {
+
+                        else -> when (activeTab) {
                             MainTab.HOME -> HomeScreen(
                                 homeState = homeState,
                                 recentlyPlayed = recentlyPlayed,
@@ -289,7 +301,8 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                                 onShelfItemClick = { item ->
                                     viewModel.handleShelfItemClick(item, openRemoteDetail)
                                 },
-                                onPlaySong = { song -> viewModel.player.playSong(song, "Home") },
+                                onPlaySong = { song -> viewModel.player.playSong(song, "Speed dial") },
+                                onPlayRandom = { pool -> viewModel.player.playRandomSong(pool, "Random pick") },
                                 onPlayQueue = { songs, startIdx, label ->
                                     viewModel.player.playQueue(songs, startIdx, label, false)
                                 },
@@ -297,16 +310,13 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                                     optionSong = song
                                     optionRemoveFromPlaylistId = null
                                 },
-                                onQuickSearchClick = { activeTab = MainTab.SEARCH },
-                                onOpenEqualizer = { showEqSheet = true },
-                                onAccountClick = {
-                                    if (settings.isSignedIn) activeTab = MainTab.SETTINGS
-                                    else showingLogin = true
+                                onSelectCategory = { title ->
+                                    viewModel.ensureCategoryShelfLoaded(title)
                                 },
-                                onRetry = {
-                                    viewModel.loadHome(null)
-                                    viewModel.loadHomeCategoryShelves(forceRefresh = true)
-                                }
+                                onOpenStatistics = { showingStatistics = true },
+                                onOpenEqualizer = { showEqSheet = true },
+                                onAccountClick = { showingAccountMenu = true },
+                                onRetry = { viewModel.loadHome(null) }
                             )
 
                             MainTab.SEARCH -> SearchScreen(
@@ -369,34 +379,18 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                                     optionRemoveFromPlaylistId = null
                                 }
                             )
-
-                            MainTab.SETTINGS -> SettingsScreen(
-                                settings = settings.copy(eqSettings = eqState),
-                                downloadBytes = downloadTotalBytes,
-                                bottomPadding = contentBottomPadding,
-                                onThemeModeChange = viewModel::setThemeMode,
-                                onDynamicAccentChange = viewModel::setDynamicAccent,
-                                onAudioQualityChange = viewModel::setAudioQuality,
-                                onSkipSilenceChange = viewModel::setSkipSilence,
-                                onAutoplayRadioChange = viewModel::setAutoplayRadio,
-                                onClearLyricsCache = viewModel::clearLyricsCache,
-                                onClearHistory = viewModel::clearHistory,
-                                onSignInClick = { showingLogin = true },
-                                onSignOutClick = viewModel::signOutYouTube,
-                                onOpenEqualizer = { showEqSheet = true },
-                                onOpenFeedback = { showFeedbackSheet = true }
-                            )
                         }
                     }
                 }
             }
         }
 
-        // Instant Full-screen Now Playing Overlay (zero lag)
+        // Full-screen Expressive Player Overlay
         if (playerExpanded && playerState.currentSong != null) {
             val currentSong = playerState.currentSong
             FullPlayerOverlay(
                 playerState = playerState,
+                positionFlow = viewModel.playbackPosition,
                 lyricsState = lyricsState,
                 eqSettings = eqState,
                 isLiked = currentSong?.id in likedIds,
@@ -409,6 +403,7 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
                 onToggleShuffle = { viewModel.player.toggleShuffle() },
                 onCycleRepeat = { viewModel.player.cycleRepeatMode() },
                 onToggleLike = { currentSong?.let(viewModel::toggleLike) },
+                onSetVideoMode = { enabled -> viewModel.player.setVideoMode(enabled) },
                 onMoreOptions = {
                     currentSong?.let {
                         optionSong = it
@@ -431,7 +426,6 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
             )
         }
 
-        // Instant full-screen Google Login WebView Overlay
         if (showingLogin) {
             YouTubeLoginScreen(
                 onBack = { showingLogin = false },
@@ -443,7 +437,25 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
         }
     }
 
-    // Shared Bottom Sheets & Dialogs
+    if (showingAccountMenu) {
+        AccountMenuDialog(
+            settings = settings.copy(eqSettings = eqState),
+            onDismiss = { showingAccountMenu = false },
+            onSignIn = { showingLogin = true },
+            onSignOut = viewModel::signOutYouTube,
+            onOpenStatistics = {
+                showingSettings = false
+                showingStatistics = true
+            },
+            onOpenEqualizer = { showEqSheet = true },
+            onOpenSettings = {
+                showingStatistics = false
+                showingSettings = true
+            },
+            onOpenFeedback = { showFeedbackSheet = true }
+        )
+    }
+
     optionSong?.let { song ->
         val removeFromId = optionRemoveFromPlaylistId
         SongOptionsSheet(
@@ -539,14 +551,11 @@ fun ResovynMainScreen(viewModel: ResovynViewModel) {
 }
 
 @Composable
-private fun CrispNavRail(
+private fun ExpressiveNavRail(
     activeTab: MainTab,
     onSelectTab: (MainTab) -> Unit
 ) {
     val extra = LocalResovynColors.current
-    val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-
     Row(modifier = Modifier.fillMaxHeight()) {
         Column(
             modifier = Modifier
@@ -558,7 +567,6 @@ private fun CrispNavRail(
                 .padding(vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Resovyn coral play mark
             Box(
                 modifier = Modifier
                     .size(38.dp)
@@ -569,7 +577,7 @@ private fun CrispNavRail(
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Resovyn",
-                    tint = cs.onPrimary,
+                    tint = extra.onAccent,
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -577,45 +585,36 @@ private fun CrispNavRail(
             Spacer(Modifier.height(28.dp))
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 MainTab.entries.forEach { tab ->
                     val selected = activeTab == tab
                     val tint = if (selected) extra.accent else extra.textMuted
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.12f else 1f,
-                        animationSpec = ResovynMotion.bounceSpring(),
-                        label = "railIconScale"
-                    )
                     Column(
                         modifier = Modifier
                             .width(68.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) extra.surfaceElevated else extra.navBarBackground)
-                            .waterDropBounce(pressedScale = 0.91f) {
-                                onSelectTab(tab)
-                            }
-                            .padding(vertical = 10.dp),
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelectTab(tab) }
+                            .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label,
-                            tint = tint,
+                        Box(
                             modifier = Modifier
-                                .size(24.dp)
-                                .graphicsLayer {
-                                    scaleX = iconScale
-                                    scaleY = iconScale
-                                }
-                                .waterDropBurst(
-                                    triggerKey = if (selected) tab else null,
-                                    ringColor = extra.accent,
-                                    popScale = 1.14f
-                                )
-                        )
+                                .width(52.dp)
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) extra.tonalPill else Color.Transparent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall.copy(
@@ -632,50 +631,50 @@ private fun CrispNavRail(
     }
 }
 
+/**
+ * Clean 3-tab Material 3 Expressive bottom navigation bar matching the reference screenshots.
+ */
 @Composable
-private fun CrispBottomBar(
+private fun ExpressiveBottomBar(
     activeTab: MainTab,
     onSelectTab: (MainTab) -> Unit
 ) {
     val extra = LocalResovynColors.current
-    val tabs = MainTab.entries
-    val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+    val cs = MaterialTheme.colorScheme
 
-    // Floating circular capsule bottom navigation bar (double-tap Search opens keyboard!)
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(extra.navBarBackground)
             .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .clip(CircleShape)
-                .background(extra.navBarBackground)
-                .border(0.8.dp, extra.hairline, CircleShape)
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .height(68.dp)
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tabs.forEach { tab ->
-                    val selected = activeTab == tab
-                    val tint = if (selected) extra.accent else extra.textMuted
-                    Column(
+            MainTab.entries.forEach { tab ->
+                val selected = activeTab == tab
+                val tint = if (selected) extra.accent else extra.textMuted
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onSelectTab(tab) }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
+                            .width(60.dp)
+                            .height(30.dp)
                             .clip(CircleShape)
-                            .background(if (selected) extra.accent.copy(alpha = 0.16f) else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable {
-                                onSelectTab(tab)
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                            .background(if (selected) extra.tonalPill else Color.Transparent),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -683,16 +682,15 @@ private fun CrispBottomBar(
                             tint = tint,
                             modifier = Modifier.size(22.dp)
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = tint,
-                            maxLines = 1
-                        )
                     }
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (selected) extra.accent else cs.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
             }
         }

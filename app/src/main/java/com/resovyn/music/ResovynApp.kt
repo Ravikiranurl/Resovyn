@@ -51,7 +51,7 @@ class ResovynApp : Application(), SingletonImageLoader.Factory {
 
         database = ResovynDatabase.getInstance(this)
         val innerTube = InnerTubeClient(sharedHttpClient)
-        val lyricsClient = LyricsClient(database.lyricsDao())
+        val lyricsClient = LyricsClient(database.lyricsDao(), innerTube, sharedHttpClient)
         val localMusicRepo = LocalMusicRepository(this)
         val downloadManager = OfflineDownloadManager(
             context = this,

@@ -5,7 +5,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.resovyn.music.ResovynApp
+import com.resovyn.music.data.db.ArtistPlayStat
 import com.resovyn.music.data.db.PlaylistWithCount
+import com.resovyn.music.data.innertube.InnerTubeClient
 import com.resovyn.music.data.prefs.UserSettings
 import com.resovyn.music.domain.AudioQuality
 import com.resovyn.music.domain.DetailPageData
@@ -15,32 +17,50 @@ import com.resovyn.music.domain.HomeSection
 import com.resovyn.music.domain.HomeShelfItem
 import com.resovyn.music.domain.LyricsResult
 import com.resovyn.music.domain.MoodChip
+import com.resovyn.music.domain.PlaylistSummary
 import com.resovyn.music.domain.SearchFilter
 import com.resovyn.music.domain.SearchResults
 import com.resovyn.music.domain.ShelfItemType
 import com.resovyn.music.domain.SleepTimerOption
 import com.resovyn.music.domain.Song
 import com.resovyn.music.domain.ThemeMode
+import com.resovyn.music.playback.PlaybackPositionState
 import com.resovyn.music.playback.PlayerUiState
 import com.resovyn.music.ui.theme.DefaultAccent
 import com.resovyn.music.ui.theme.extractAccentColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+@Serializable
+private data class CachedHomeFeed(
+    val savedAtMs: Long,
+    val moods: List<MoodChip> = emptyList(),
+    val sections: List<HomeSection> = emptyList()
+)
 
 data class HomeCategoryShelf(
     val title: String,
     val eyebrow: String,
     val query: String,
     val songs: List<Song> = emptyList(),
-    val isLoading: Boolean = true
+    val isLoading: Boolean = false,
+    val hasLoaded: Boolean = false
 )
 
 data class HomeUiState(
@@ -53,13 +73,13 @@ data class HomeUiState(
 )
 
 private val DEFAULT_HOME_CATEGORIES = listOf(
+    HomeCategoryShelf("Work out", "HIGH-ENERGY PUMP", "Workout gym hits"),
+    HomeCategoryShelf("Feel good", "UPBEAT VIBES", "Feel good pop hits"),
+    HomeCategoryShelf("Energise", "BASS & DRIFT", "Phonk drift bass"),
     HomeCategoryShelf("Bollywood", "TRENDING HINDI HITS", "Bollywood trending hits"),
     HomeCategoryShelf("Anime & AMV", "OPENINGS & OSTS", "Anime opening OST"),
     HomeCategoryShelf("Hip-Hop", "RAP & BEATS", "Hip hop rap hits"),
-    HomeCategoryShelf("Phonk", "BASS & DRIFT", "Phonk drift bass"),
     HomeCategoryShelf("Lo-Fi", "CHILL & FOCUS", "Lofi chill beats"),
-    HomeCategoryShelf("Workout", "HIGH-ENERGY PUMP", "Workout gym hits"),
-    HomeCategoryShelf("Pop Hits", "GLOBAL CHARTS", "Top pop hits"),
     HomeCategoryShelf("Classics", "TIMELESS EVERGREENS", "Retro evergreen classics")
 )
 
@@ -90,15 +110,31 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
     private val repo = app.repository
     val player = app.playerController
 
+    private val cacheJson = Json { ignoreUnknownKeys = true }
+    private val homeCacheFile: File
+        get() = File(app.filesDir, "home_cache.json")
+
     val settings: StateFlow<UserSettings> = repo.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserSettings())
 
     val playerState: StateFlow<PlayerUiState> = player.state
+    val playbackPosition: StateFlow<PlaybackPositionState> = player.position
+    val isCurrentlyPlaying: StateFlow<Boolean> = player.state
+        .map { it.isPlaying }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val likedSongs: StateFlow<List<Song>> = repo.likedSongs
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val likedIds: StateFlow<Set<String>> = repo.likedSongIds
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
     val recentlyPlayed: StateFlow<List<Song>> = repo.recentlyPlayed
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val mostPlayedSongs: StateFlow<List<Pair<Song, Int>>> = repo.mostPlayedSongs
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val totalPlays: StateFlow<Int> = repo.totalPlays
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val topArtists: StateFlow<List<ArtistPlayStat>> = repo.topArtists
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val playlists: StateFlow<List<PlaylistWithCount>> = repo.playlists
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -109,6 +145,9 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
     val downloadTotalBytes: StateFlow<Long> = repo.downloadTotalBytes
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
     val activeDownloads: StateFlow<Map<String, DownloadInfo>> = repo.activeDownloads
+
+    private val _accountPlaylists = MutableStateFlow<List<PlaylistSummary>>(emptyList())
+    val accountPlaylists: StateFlow<List<PlaylistSummary>> = _accountPlaylists.asStateFlow()
 
     private val _accentColor = MutableStateFlow(DefaultAccent)
     val accentColor: StateFlow<Color> = _accentColor.asStateFlow()
@@ -138,27 +177,24 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
     private var searchJob: Job? = null
     private var detailObserveJob: Job? = null
     private var eqSaveJob: Job? = null
-    private var eqStateInitialized = false
     private var lastAccentUrl: String? = null
 
     init {
         viewModelScope.launch {
-            // Apply saved Google account cookie BEFORE the first YouTube Music Home fetch
+            // Hydrate cached Home feed immediately for instant cold start
+            loadCachedHomeIfFresh()
+
             val initial = repo.settings.first()
             repo.applyAuthCookie(initial.ytCookie)
-            if (!eqStateInitialized) {
-                eqStateInitialized = true
-                _eqState.value = initial.eqSettings
+            _eqState.value = initial.eqSettings
+
+            loadHome(null, keepExistingWhileLoading = _homeState.value.sections.isNotEmpty())
+            if (initial.isSignedIn) {
+                loadAccountPlaylists()
             }
-            loadHome(null)
-            loadHomeCategoryShelves()
 
             repo.settings.collect { s ->
                 repo.applyAuthCookie(s.ytCookie)
-                if (!eqStateInitialized) {
-                    eqStateInitialized = true
-                    _eqState.value = s.eqSettings
-                }
             }
         }
         observeCurrentTrackForEffects()
@@ -166,44 +202,83 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
 
     private fun observeCurrentTrackForEffects() {
         viewModelScope.launch {
-            player.state.collect { st ->
-                val song = st.currentSong
-                val url = song?.highResThumbnailUrl
-                if (url != lastAccentUrl) {
-                    lastAccentUrl = url
-                    val extracted = extractAccentColor(app, url)
-                    _accentColor.value = extracted
-                }
-                if (song != null && _lyricsState.value.songId != song.id) {
-                    loadLyricsFor(song)
-                }
-            }
-        }
-    }
-
-    fun loadHomeCategoryShelves(forceRefresh: Boolean = false) {
-        val current = _homeState.value.categoryShelves
-        if (!forceRefresh && current.all { it.songs.isNotEmpty() }) return
-        current.forEachIndexed { index, shelf ->
-            if (!forceRefresh && shelf.songs.isNotEmpty()) return@forEachIndexed
-            viewModelScope.launch {
-                val songs = runCatching {
-                    repo.search(shelf.query, SearchFilter.SONGS).songs.take(12)
-                }.getOrDefault(emptyList())
-                _homeState.update { prev ->
-                    val updated = prev.categoryShelves.toMutableList()
-                    if (index < updated.size) {
-                        updated[index] = updated[index].copy(songs = songs, isLoading = false)
+            player.state
+                .map { it.currentSong }
+                .distinctUntilChangedBy { it?.id }
+                .collect { song ->
+                    val url = song?.highResThumbnailUrl
+                    if (url != lastAccentUrl) {
+                        lastAccentUrl = url
+                        val extracted = extractAccentColor(app, url)
+                        _accentColor.value = extracted
                     }
-                    prev.copy(categoryShelves = updated)
+                    if (song != null && _lyricsState.value.songId != song.id) {
+                        loadLyricsFor(song)
+                    }
                 }
+        }
+    }
+
+    private suspend fun loadCachedHomeIfFresh() {
+        val cached = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                if (!homeCacheFile.exists()) return@runCatching null
+                cacheJson.decodeFromString<CachedHomeFeed>(homeCacheFile.readText())
+            }.getOrNull()
+        } ?: return
+        if (cached.sections.isNotEmpty()) {
+            _homeState.update {
+                it.copy(
+                    isLoading = false,
+                    moods = cached.moods,
+                    sections = cached.sections
+                )
             }
         }
     }
 
-    fun loadHome(moodParams: String?) {
+    /**
+     * Lazy-loads a single category shelf on demand (when a chip is tapped or scrolled near)
+     * instead of flooding 8 parallel search API calls on startup.
+     */
+    fun ensureCategoryShelfLoaded(title: String, forceRefresh: Boolean = false) {
+        val index = _homeState.value.categoryShelves.indexOfFirst { it.title == title }
+        if (index < 0) return
+        val shelf = _homeState.value.categoryShelves[index]
+        if (shelf.isLoading || (!forceRefresh && shelf.hasLoaded && shelf.songs.isNotEmpty())) return
+
+        _homeState.update { prev ->
+            val updated = prev.categoryShelves.toMutableList()
+            updated[index] = shelf.copy(isLoading = true)
+            prev.copy(categoryShelves = updated)
+        }
         viewModelScope.launch {
-            _homeState.update { it.copy(isLoading = true, error = null, selectedMoodParams = moodParams) }
+            val songs = runCatching {
+                repo.search(shelf.query, SearchFilter.SONGS).songs.take(12)
+            }.getOrDefault(emptyList())
+            _homeState.update { prev ->
+                val updated = prev.categoryShelves.toMutableList()
+                if (index < updated.size) {
+                    updated[index] = updated[index].copy(
+                        songs = songs,
+                        isLoading = false,
+                        hasLoaded = true
+                    )
+                }
+                prev.copy(categoryShelves = updated)
+            }
+        }
+    }
+
+    fun loadHome(moodParams: String?, keepExistingWhileLoading: Boolean = false) {
+        viewModelScope.launch {
+            _homeState.update {
+                it.copy(
+                    isLoading = if (keepExistingWhileLoading && it.sections.isNotEmpty()) false else true,
+                    error = null,
+                    selectedMoodParams = moodParams
+                )
+            }
             runCatching { repo.fetchHome(moodParams) }
                 .onSuccess { feed ->
                     _homeState.update { prev ->
@@ -214,15 +289,48 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
                             sections = feed.sections
                         )
                     }
+                    if (moodParams == null && feed.sections.isNotEmpty()) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                val payload = CachedHomeFeed(
+                                    savedAtMs = System.currentTimeMillis(),
+                                    moods = feed.moods,
+                                    sections = feed.sections
+                                )
+                                homeCacheFile.writeText(cacheJson.encodeToString(payload))
+                            }
+                        }
+                    }
                 }
                 .onFailure { err ->
                     _homeState.update {
                         it.copy(
                             isLoading = false,
-                            error = err.message ?: "Check your internet connection and try again."
+                            error = if (it.sections.isEmpty()) {
+                                err.message ?: "Check your internet connection and try again."
+                            } else null
                         )
                     }
                 }
+        }
+    }
+
+    fun loadAccountPlaylists() {
+        viewModelScope.launch {
+            _accountPlaylists.value = runCatching { repo.fetchAccountPlaylists() }.getOrDefault(emptyList())
+        }
+    }
+
+    fun handleIncomingLink(rawText: String) {
+        val videoId = InnerTubeClient.extractVideoIdFromUrl(rawText) ?: return
+        viewModelScope.launch {
+            val quickSong = Song(
+                id = videoId,
+                title = "Shared Track",
+                artist = "YouTube Music"
+            )
+            player.playSong(quickSong, sourceLabel = "Shared Link", loadRadio = true)
+            showToast("Playing shared link...")
         }
     }
 
@@ -300,10 +408,6 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun loadLyricsFor(song: Song) {
-        if (song.isLocal) {
-            _lyricsState.value = LyricsUiState(songId = song.id, isLoading = false, result = LyricsResult())
-            return
-        }
         viewModelScope.launch {
             _lyricsState.value = LyricsUiState(songId = song.id, isLoading = true)
             val result = runCatching { repo.fetchLyrics(song) }.getOrDefault(LyricsResult())
@@ -392,7 +496,7 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
 
     fun handleShelfItemClick(item: HomeShelfItem, onNavigateDetail: (String, DetailType) -> Unit) {
         when (item.type) {
-            ShelfItemType.SONG -> player.playSong(item.toSong(), sourceLabel = "Discover")
+            ShelfItemType.SONG -> player.playSong(item.toSong(), sourceLabel = "Speed dial")
             ShelfItemType.ALBUM -> item.browseId?.let { onNavigateDetail(it, DetailType.ALBUM) }
             ShelfItemType.PLAYLIST -> item.browseId?.let { onNavigateDetail(it, DetailType.PLAYLIST) }
             ShelfItemType.ARTIST -> item.browseId?.let { onNavigateDetail(it, DetailType.ARTIST) }
@@ -452,13 +556,28 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleDownload(song: Song) {
         viewModelScope.launch {
-            if (song.id in downloadedIds.value) {
-                repo.downloadManager.removeDownload(song.id)
-                showToast("Download removed")
-            } else {
-                repo.downloadManager.startDownload(song, settings.value.audioQuality)
-                showToast("Downloading \"${song.title}\"...")
+            val active = activeDownloads.value[song.id]
+            when {
+                active?.state == com.resovyn.music.domain.DownloadState.DOWNLOADING -> {
+                    repo.downloadManager.cancelDownload(song.id)
+                    showToast("Download cancelled")
+                }
+                song.id in downloadedIds.value -> {
+                    repo.downloadManager.removeDownload(song.id)
+                    showToast("Download removed")
+                }
+                else -> {
+                    repo.downloadManager.startDownload(song, settings.value.audioQuality)
+                    showToast("Downloading \"${song.title}\"...")
+                }
             }
+        }
+    }
+
+    fun clearAllDownloads() {
+        viewModelScope.launch {
+            repo.clearAllDownloads()
+            showToast("All downloads cleared")
         }
     }
 
@@ -484,12 +603,22 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setLoudnessNormalization(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setLoudnessNormalization(enabled)
+            player.applyLoudnessNormalization(enabled)
+        }
+    }
+
+    fun setHighRefreshRate(enabled: Boolean) {
+        viewModelScope.launch { repo.setHighRefreshRate(enabled) }
+    }
+
     fun setAutoplayRadio(enabled: Boolean) {
         viewModelScope.launch { repo.setAutoplayRadio(enabled) }
     }
 
     private fun updateEq(eq: com.resovyn.music.playback.EqSettings, immediateSave: Boolean = true) {
-        eqStateInitialized = true
         _eqState.value = eq
         player.applyEqSettings(eq)
         eqSaveJob?.cancel()
@@ -578,6 +707,7 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
             val label = info?.name ?: "YouTube Music"
             showToast("Signed in as $label")
             loadHome(null)
+            loadAccountPlaylists()
         }
     }
 
@@ -588,6 +718,7 @@ class ResovynViewModel(application: Application) : AndroidViewModel(application)
                 android.webkit.CookieManager.getInstance().flush()
             }
             repo.signOutYouTube()
+            _accountPlaylists.value = emptyList()
             showToast("Signed out of YouTube Music")
             loadHome(null)
         }

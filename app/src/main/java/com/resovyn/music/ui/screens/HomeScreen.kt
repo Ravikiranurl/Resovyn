@@ -1,8 +1,7 @@
 package com.resovyn.music.ui.screens
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,23 +14,26 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -64,18 +68,16 @@ import com.resovyn.music.ui.components.ArtworkImage
 import com.resovyn.music.ui.components.EqualizerBars
 import com.resovyn.music.ui.components.ErrorStateView
 import com.resovyn.music.ui.components.LoadingShimmerCards
-import com.resovyn.music.ui.components.ResovynMotion
-import com.resovyn.music.ui.components.waterDropBounce
+import com.resovyn.music.ui.components.ScallopBadgeShape
 import com.resovyn.music.ui.theme.LocalResovynColors
 
 /**
- * YouTube Music–style Home screen with zero sign-in clutter:
- * - Clean Resovyn brand header (Search + EQ + Google Account shortcuts)
- * - Horizontal Category filter chips (All, Bollywood, Anime & AMV, Hip-Hop, Phonk, Lo-Fi, Workout, Pop Hits, Classics)
- * - "Listen again" horizontal card shelf
- * - "Recommended albums" horizontal card shelf
- * - "Quick picks" 4-row horizontally paged YouTube Music columns + "Play all"
- * - Live Browse Category Shelves styled EXACTLY like "Listen again" & "Recommended albums"!
+ * Material 3 Expressive Home screen matching the reference design:
+ * - Clean "Home" header + History, Statistics, and Scalloped Account avatar
+ * - Horizontal tonal category filter chips (lazy-load on tap!)
+ * - "Speed dial" 3×3 horizontally paged grid with pager dots & 5-dot Dice random tile
+ * - "SIMILAR TO" / artist & album shelves
+ * - Floating secondary EQ button + large rounded-square Shuffle FAB bottom-right
  */
 @Composable
 fun HomeScreen(
@@ -88,9 +90,11 @@ fun HomeScreen(
     bottomPadding: PaddingValues,
     onShelfItemClick: (HomeShelfItem) -> Unit,
     onPlaySong: (Song) -> Unit,
+    onPlayRandom: (List<Song>) -> Unit,
     onPlayQueue: (List<Song>, Int, String) -> Unit,
     onSongMore: (Song) -> Unit,
-    onQuickSearchClick: () -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onOpenStatistics: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onAccountClick: () -> Unit,
     onRetry: () -> Unit,
@@ -116,11 +120,17 @@ fun HomeScreen(
             .distinctBy { it.id }
     }
 
-    val listenAgainSongs = remember(recentlyPlayed, allSongs) {
-        (if (recentlyPlayed.size >= 4) recentlyPlayed else allSongs).take(12)
+    // Build Speed Dial pages: page 1 has 8 tiles + 1 Dice random button; next pages have 9 tiles each
+    val speedDialPages = remember(allSongs) {
+        if (allSongs.isEmpty()) emptyList()
+        else {
+            val pages = mutableListOf<List<Song>>()
+            pages.add(allSongs.take(8))
+            val remaining = allSongs.drop(8).chunked(9).take(2)
+            pages.addAll(remaining)
+            pages
+        }
     }
-    val quickPickSongs = remember(allSongs) { allSongs.take(16) }
-    val quickPickColumns = remember(quickPickSongs) { quickPickSongs.chunked(4) }
 
     val selectedShelf: HomeCategoryShelf? = remember(selectedCategoryTitle, homeState.categoryShelves) {
         selectedCategoryTitle?.let { title ->
@@ -134,125 +144,109 @@ fun HomeScreen(
             .background(cs.background)
     ) {
         val isMediumOrTablet = maxWidth >= 600.dp
-        val isWideTablet = maxWidth >= 840.dp
-        val quickColWidth = if (isMediumOrTablet) 330.dp else (maxWidth * 0.85f).coerceAtLeast(272.dp)
         val cardSize = if (isMediumOrTablet) 168.dp else 148.dp
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                top = 10.dp,
-                bottom = bottomPadding.calculateBottomPadding() + 26.dp
+                top = 8.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 92.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+            verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // Clean YouTube Music–style Brand Header (NO useless sign-in icon!)
+            // Top Header: "Home" + History, Stats, Scalloped Avatar
             item(key = "header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp),
+                        .padding(start = 18.dp, end = 12.dp, top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(extra.accent),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = cs.onPrimary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Resovyn",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.7).sp
-                            ),
-                            color = cs.onBackground
-                        )
-                    }
+                    Text(
+                        text = "Home",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 27.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp
+                        ),
+                        color = cs.onBackground
+                    )
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(extra.surfaceElevated)
-                                .border(0.7.dp, extra.hairline.copy(alpha = 0.7f), CircleShape)
-                                .waterDropBounce(pressedScale = 0.86f, rippleColor = extra.accent) {
-                                    onOpenEqualizer()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
+                        IconButton(onClick = onOpenStatistics) {
                             Icon(
-                                imageVector = Icons.Rounded.Equalizer,
-                                contentDescription = "Equalizer",
-                                tint = cs.onBackground,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = "Listening history & stats",
+                                tint = extra.textMuted,
+                                modifier = Modifier.size(23.dp)
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(extra.surfaceElevated)
-                                .border(0.7.dp, extra.hairline.copy(alpha = 0.7f), CircleShape)
-                                .waterDropBounce(pressedScale = 0.86f, rippleColor = extra.accent) {
-                                    onQuickSearchClick()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
+                        IconButton(onClick = onOpenStatistics) {
                             Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search",
-                                tint = cs.onBackground,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Rounded.ShowChart,
+                                contentDescription = "Statistics",
+                                tint = extra.textMuted,
+                                modifier = Modifier.size(23.dp)
                             )
                         }
+                        Spacer(Modifier.width(4.dp))
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
-                                .clip(CircleShape)
-                                .background(extra.surfaceElevated)
-                                .border(0.7.dp, extra.hairline.copy(alpha = 0.7f), CircleShape)
-                                .waterDropBounce(pressedScale = 0.86f, rippleColor = extra.accent) {
-                                    onAccountClick()
-                                },
+                                .clickable(onClick = onAccountClick),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (isSignedIn && !accountAvatarUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = accountAvatarUrl,
-                                    contentDescription = "Account",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(34.dp).clip(CircleShape)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.AccountCircle,
-                                    contentDescription = "Google Account",
-                                    tint = if (isSignedIn) extra.accent else extra.textMuted,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(ScallopBadgeShape)
+                                    .background(extra.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSignedIn && !accountAvatarUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = accountAvatarUrl,
+                                        contentDescription = "Account menu",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountCircle,
+                                        contentDescription = "Account menu",
+                                        tint = extra.accent,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            if (!isSignedIn) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 1.dp, y = (-1).dp)
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(extra.accent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "!",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = extra.onAccent
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Horizontal Category Filter Chips (filters Home IN PLACE!)
+            // Horizontal Tonal Category Filter Pills (lazy-loads on tap!)
             item(key = "category_chips") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -274,24 +268,25 @@ fun HomeScreen(
                             selected = selectedCategoryTitle == shelf.title,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedCategoryTitle = if (selectedCategoryTitle == shelf.title) null else shelf.title
+                                val next = if (selectedCategoryTitle == shelf.title) null else shelf.title
+                                selectedCategoryTitle = next
+                                if (next != null) {
+                                    onSelectCategory(next)
+                                }
                             }
                         )
                     }
                 }
             }
 
-            // Focused single-category view right on Home when user taps a category chip
             if (selectedShelf != null) {
                 item(key = "focused_shelf_header") {
-                    HomeShelfHeaderRow(
+                    ExpressiveSectionHeader(
                         eyebrow = selectedShelf.eyebrow,
                         title = selectedShelf.title,
-                        showPlayAll = selectedShelf.songs.isNotEmpty(),
-                        onPlayAll = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onPlayQueue(selectedShelf.songs, 0, selectedShelf.title)
-                        }
+                        onActionClick = if (selectedShelf.songs.isNotEmpty()) {
+                            { onPlayQueue(selectedShelf.songs, 0, selectedShelf.title) }
+                        } else null
                     )
                 }
 
@@ -302,7 +297,7 @@ fun HomeScreen(
                     selectedShelf.songs.isEmpty() -> {
                         item(key = "focused_empty") {
                             Text(
-                                text = "Couldn't load ${selectedShelf.title} right now. Tap Retry below.",
+                                text = "Couldn't load ${selectedShelf.title} right now. Pull or tap another mood.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = extra.textMuted,
                                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -315,104 +310,124 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(selectedShelf.songs, key = { "fc_${selectedShelf.title}_${it.id}" }) { song ->
-                                    val idx = selectedShelf.songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                                itemsIndexed(selectedShelf.songs, key = { _, it -> "fc_${selectedShelf.title}_${it.id}" }) { idx, song ->
                                     HomeSquareSongCard(
                                         song = song,
                                         isCurrent = song.id == currentSongId,
                                         isPlaying = isPlaying,
                                         size = cardSize,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onPlayQueue(selectedShelf.songs, idx, selectedShelf.title)
-                                        }
+                                        onClick = { onPlayQueue(selectedShelf.songs, idx, selectedShelf.title) }
                                     )
                                 }
                             }
                         }
 
-                        if (isWideTablet) {
-                            val pairs = selectedShelf.songs.chunked(2)
-                            items(pairs.size, key = { "ft_${selectedShelf.title}_$it" }) { pIdx ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(18.dp)
-                                ) {
-                                    pairs[pIdx].forEach { song ->
-                                        val idx = selectedShelf.songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-                                        HomeQuickPickRow(
-                                            song = song,
-                                            isCurrent = song.id == currentSongId,
-                                            isPlaying = isPlaying,
-                                            onClick = { onPlayQueue(selectedShelf.songs, idx, selectedShelf.title) },
-                                            onMoreClick = { onSongMore(song) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    if (pairs[pIdx].size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        } else {
-                            items(selectedShelf.songs.size, key = { "fr_${selectedShelf.title}_${selectedShelf.songs[it].id}_$it" }) { idx ->
-                                val song = selectedShelf.songs[idx]
-                                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                    HomeQuickPickRow(
-                                        song = song,
-                                        isCurrent = song.id == currentSongId,
-                                        isPlaying = isPlaying,
-                                        onClick = { onPlayQueue(selectedShelf.songs, idx, selectedShelf.title) },
-                                        onMoreClick = { onSongMore(song) }
+                        items(selectedShelf.songs.size, key = { "fr_${selectedShelf.title}_${selectedShelf.songs[it].id}_$it" }) { idx ->
+                            val song = selectedShelf.songs[idx]
+                            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                HomeQuickPickRow(
+                                    song = song,
+                                    isCurrent = song.id == currentSongId,
+                                    isPlaying = isPlaying,
+                                    onClick = { onPlayQueue(selectedShelf.songs, idx, selectedShelf.title) },
+                                    onMoreClick = { onSongMore(song) }
+                                )
+                                if (idx < selectedShelf.songs.lastIndex) {
+                                    HorizontalDivider(
+                                        color = extra.hairline,
+                                        thickness = 0.5.dp,
+                                        modifier = Modifier.padding(start = 66.dp)
                                     )
-                                    if (idx < selectedShelf.songs.lastIndex) {
-                                        HorizontalDivider(
-                                            color = extra.hairline,
-                                            thickness = 0.5.dp,
-                                            modifier = Modifier.padding(start = 66.dp)
-                                        )
-                                    }
                                 }
                             }
                         }
                     }
                 }
             } else {
-                // "All" Home Feed: Listen again + Recommended albums + Quick picks + Browse Category Shelves!
                 when {
-                    homeState.isLoading && homeState.sections.isEmpty() && homeState.categoryShelves.all { it.songs.isEmpty() } -> {
+                    homeState.isLoading && homeState.sections.isEmpty() -> {
                         item(key = "loading") { LoadingShimmerCards() }
                     }
-                    homeState.error != null && homeState.sections.isEmpty() && homeState.categoryShelves.all { it.songs.isEmpty() } -> {
+                    homeState.error != null && homeState.sections.isEmpty() -> {
                         item(key = "error") { ErrorStateView(message = homeState.error, onRetry = onRetry) }
                     }
                     else -> {
-                        // 1. Listen again shelf
-                        if (listenAgainSongs.isNotEmpty()) {
-                            item(key = "listen_again") {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    HomeShelfHeaderRow(
-                                        eyebrow = if (recentlyPlayed.isNotEmpty()) "KEEP LISTENING" else "FOR YOU",
-                                        title = if (recentlyPlayed.isNotEmpty()) "Listen again" else "Picked for you",
-                                        showPlayAll = true,
-                                        onPlayAll = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onPlayQueue(listenAgainSongs, 0, "Listen again")
+                        // 1. Speed Dial 3×3 Paged Grid (matches Screenshot 2!)
+                        if (speedDialPages.isNotEmpty()) {
+                            item(key = "speed_dial") {
+                                SpeedDialSection(
+                                    pages = speedDialPages,
+                                    allSongs = allSongs,
+                                    currentSongId = currentSongId,
+                                    onPlaySong = onPlaySong,
+                                    onPlayAll = { onPlayQueue(allSongs, 0, "Speed dial") },
+                                    onPlayRandom = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onPlayRandom(allSongs)
+                                    }
+                                )
+                            }
+                        }
+
+                        // 2. "SIMILAR TO" artist / feed section (matches Screenshot 2!)
+                        val featuredSection = homeState.sections.firstOrNull { section ->
+                            section.items.any { it.type == ShelfItemType.SONG }
+                        }
+                        if (featuredSection != null) {
+                            val anchorArtist = recentlyPlayed.firstOrNull()
+                            item(key = "similar_to") {
+                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (anchorArtist != null) {
+                                            ArtworkImage(
+                                                url = anchorArtist.thumbnailUrl,
+                                                contentDescription = anchorArtist.displayArtist,
+                                                modifier = Modifier.size(44.dp),
+                                                shape = CircleShape,
+                                                isArtist = true,
+                                                iconSize = 20.dp
+                                            )
+                                            Spacer(Modifier.width(12.dp))
                                         }
-                                    )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (anchorArtist != null) "SIMILAR TO" else "FOR YOU",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Medium,
+                                                    letterSpacing = 0.8.sp
+                                                ),
+                                                color = extra.textMuted
+                                            )
+                                            Text(
+                                                text = anchorArtist?.displayArtist ?: featuredSection.title,
+                                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = extra.accent,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        itemsIndexed(listenAgainSongs, key = { _, it -> "la_${it.id}" }) { idx, song ->
+                                        val shelfSongs = featuredSection.items
+                                            .filter { it.type == ShelfItemType.SONG }
+                                            .map { it.toSong() }
+                                            .take(14)
+                                        itemsIndexed(shelfSongs, key = { _, it -> "sim_${it.id}" }) { idx, song ->
                                             HomeSquareSongCard(
                                                 song = song,
                                                 isCurrent = song.id == currentSongId,
                                                 isPlaying = isPlaying,
                                                 size = cardSize,
-                                                onClick = {
-                                                    onPlayQueue(listenAgainSongs, idx, "Listen again")
-                                                }
+                                                onClick = { onPlayQueue(shelfSongs, idx, featuredSection.title) }
                                             )
                                         }
                                     }
@@ -420,15 +435,14 @@ fun HomeScreen(
                             }
                         }
 
-                        // 2. Recommended albums shelf
+                        // 3. Recommended albums shelf
                         if (allAlbums.isNotEmpty()) {
                             item(key = "albums_shelf") {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    HomeShelfHeaderRow(
+                                    ExpressiveSectionHeader(
                                         eyebrow = "DISCOVER",
                                         title = "Recommended albums",
-                                        showPlayAll = false,
-                                        onPlayAll = {}
+                                        onActionClick = null
                                     )
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -438,10 +452,7 @@ fun HomeScreen(
                                             HomeAlbumCard(
                                                 item = album,
                                                 size = cardSize,
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onShelfItemClick(album)
-                                                }
+                                                onClick = { onShelfItemClick(album) }
                                             )
                                         }
                                     }
@@ -449,88 +460,39 @@ fun HomeScreen(
                             }
                         }
 
-                        // 3. Quick picks (YouTube Music 4-row paged columns)
-                        if (quickPickColumns.isNotEmpty()) {
-                            item(key = "quick_picks") {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    HomeShelfHeaderRow(
-                                        eyebrow = "START RADIO FROM A SONG",
-                                        title = "Quick picks",
-                                        showPlayAll = true,
-                                        onPlayAll = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onPlayQueue(quickPickSongs, 0, "Quick picks")
-                                        }
-                                    )
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        items(quickPickColumns.size, key = { "qp_col_$it" }) { colIdx ->
-                                            val columnSongs = quickPickColumns[colIdx]
-                                            Column(
-                                                modifier = Modifier.width(quickColWidth),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                columnSongs.forEachIndexed { rowIdx, song ->
-                                                    val globalIdx = colIdx * 4 + rowIdx
-                                                    HomeQuickPickRow(
-                                                        song = song,
-                                                        isCurrent = song.id == currentSongId,
-                                                        isPlaying = isPlaying,
-                                                        onClick = {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            onPlayQueue(quickPickSongs, globalIdx, "Quick picks")
-                                                        },
-                                                        onMoreClick = {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            onSongMore(song)
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 4. Browse Category Shelves — styled EXACTLY like "Listen again" & "Recommended albums"!
+                        // 4. Additional live YouTube Music shelves (no extra startup API calls!)
                         items(
-                            items = homeState.categoryShelves,
-                            key = { "cat_shelf_${it.title}" }
-                        ) { shelf ->
-                            if (shelf.isLoading || shelf.songs.isNotEmpty()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    HomeShelfHeaderRow(
-                                        eyebrow = shelf.eyebrow,
-                                        title = shelf.title,
-                                        showPlayAll = shelf.songs.isNotEmpty(),
-                                        onPlayAll = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onPlayQueue(shelf.songs, 0, shelf.title)
-                                        }
-                                    )
-                                    if (shelf.isLoading && shelf.songs.isEmpty()) {
-                                        LoadingShelfRow(cardSize)
-                                    } else {
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            items(shelf.songs, key = { "cs_${shelf.title}_${it.id}" }) { song ->
-                                                val idx = shelf.songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-                                                HomeSquareSongCard(
-                                                    song = song,
-                                                    isCurrent = song.id == currentSongId,
-                                                    isPlaying = isPlaying,
-                                                    size = cardSize,
-                                                    onClick = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        onPlayQueue(shelf.songs, idx, shelf.title)
-                                                    }
-                                                )
-                                            }
+                            items = homeState.sections.drop(1).filter { sec -> sec.items.size >= 3 }.take(6),
+                            key = { "sec_${it.title}" }
+                        ) { section ->
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                ExpressiveSectionHeader(
+                                    eyebrow = section.subtitle?.uppercase() ?: "EXPLORE",
+                                    title = section.title,
+                                    onActionClick = {
+                                        val songs = section.items.filter { it.type == ShelfItemType.SONG }.map { it.toSong() }
+                                        if (songs.isNotEmpty()) onPlayQueue(songs, 0, section.title)
+                                    }
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(section.items.take(14), key = { "si_${section.title}_${it.id}" }) { item ->
+                                        if (item.type == ShelfItemType.SONG) {
+                                            HomeSquareSongCard(
+                                                song = item.toSong(),
+                                                isCurrent = item.id == currentSongId,
+                                                isPlaying = isPlaying,
+                                                size = cardSize,
+                                                onClick = { onShelfItemClick(item) }
+                                            )
+                                        } else {
+                                            HomeAlbumCard(
+                                                item = item,
+                                                size = cardSize,
+                                                onClick = { onShelfItemClick(item) }
+                                            )
                                         }
                                     }
                                 }
@@ -539,6 +501,274 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+
+        // Floating Action Stack bottom-right above Mini-Player (matches Screenshot 2!)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = bottomPadding.calculateBottomPadding() + 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(extra.tonalPill)
+                    .clickable(onClick = onOpenEqualizer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Equalizer,
+                    contentDescription = "Equalizer",
+                    tint = extra.accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            if (allSongs.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(extra.tonalPill)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPlayQueue(allSongs.shuffled(), 0, "Shuffle all")
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shuffle,
+                        contentDescription = "Shuffle all",
+                        tint = cs.onBackground,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedDialSection(
+    pages: List<List<Song>>,
+    allSongs: List<Song>,
+    currentSongId: String?,
+    onPlaySong: (Song) -> Unit,
+    onPlayAll: () -> Unit,
+    onPlayRandom: () -> Unit
+) {
+    val extra = LocalResovynColors.current
+    val pagerState = rememberPagerState(pageCount = { pages.size })
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Section header: "Speed dial" in accent + rounded pill chevron ">"
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Speed dial",
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp
+                ),
+                color = extra.accent
+            )
+            Box(
+                modifier = Modifier
+                    .width(42.dp)
+                    .height(28.dp)
+                    .clip(CircleShape)
+                    .background(extra.accent)
+                    .clickable(onClick = onPlayAll),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Play all speed dial",
+                    tint = extra.onAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        // 3×3 Paged Grid
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            pageSpacing = 12.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) { pageIdx ->
+            val pageSongs = pages[pageIdx]
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (row in 0 until 3) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (col in 0 until 3) {
+                            val cellIdx = row * 3 + col
+                            if (pageIdx == 0 && cellIdx == 8) {
+                                // Signature 5-dot Dice Random Tile (bottom-right of page 1)
+                                DiceRandomTile(
+                                    onClick = onPlayRandom,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                )
+                            } else {
+                                val song = pageSongs.getOrNull(cellIdx)
+                                if (song != null) {
+                                    SpeedDialTile(
+                                        song = song,
+                                        isCurrent = song.id == currentSongId,
+                                        onClick = { onPlaySong(song) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Centered Pager Dots
+        if (pages.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(pages.size) { idx ->
+                    val active = pagerState.currentPage == idx
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .size(if (active) 7.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(if (active) extra.accent else extra.textMuted.copy(alpha = 0.4f))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedDialTile(
+    song: Song,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extra = LocalResovynColors.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(extra.surfaceElevated)
+            .clickable(onClick = onClick)
+    ) {
+        ArtworkImage(
+            url = song.thumbnailUrl,
+            contentDescription = song.title,
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(14.dp),
+            iconSize = 26.dp
+        )
+        // Bottom gradient scrim for legible white title
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.45f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.78f)
+                    )
+                )
+        )
+        if (isCurrent) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .padding(horizontal = 5.dp, vertical = 3.dp)
+            ) {
+                EqualizerBars(color = extra.accent, isPlaying = true)
+            }
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 7.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (song.isExplicit) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color.White.copy(alpha = 0.85f))
+                        .padding(horizontal = 3.dp)
+                ) {
+                    Text(
+                        text = "E",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.Black
+                    )
+                }
+            }
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.5.sp
+                ),
+                color = if (isCurrent) extra.accent else Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiceRandomTile(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extra = LocalResovynColors.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(extra.tonalPill)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize(0.56f)) {
+            val r = size.minDimension * 0.115f
+            val dotColor = extra.accent
+            val low = size.minDimension * 0.16f
+            val high = size.minDimension * 0.84f
+            val mid = size.minDimension * 0.5f
+            drawCircle(dotColor, r, Offset(low, low))
+            drawCircle(dotColor, r, Offset(high, low))
+            drawCircle(dotColor, r, Offset(mid, mid))
+            drawCircle(dotColor, r, Offset(low, high))
+            drawCircle(dotColor, r, Offset(high, high))
         }
     }
 }
@@ -553,32 +783,29 @@ private fun HomeCategoryChip(
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(if (selected) cs.onBackground else extra.surfaceElevated)
-            .border(0.7.dp, if (selected) Color.Transparent else extra.hairline.copy(alpha = 0.65f), CircleShape)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) extra.accent else extra.surfaceContainerHigh)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) cs.background else cs.onBackground,
+            color = if (selected) extra.onAccent else cs.onBackground,
             maxLines = 1
         )
     }
 }
 
 @Composable
-private fun HomeShelfHeaderRow(
+private fun ExpressiveSectionHeader(
     eyebrow: String,
     title: String,
-    showPlayAll: Boolean,
-    onPlayAll: () -> Unit
+    onActionClick: (() -> Unit)?
 ) {
     val extra = LocalResovynColors.current
-    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -599,23 +826,26 @@ private fun HomeShelfHeaderRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                color = cs.onBackground,
+                color = extra.accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (showPlayAll) {
+        if (onActionClick != null) {
             Box(
                 modifier = Modifier
+                    .width(40.dp)
+                    .height(26.dp)
                     .clip(CircleShape)
-                    .border(0.9.dp, extra.hairline, CircleShape)
-                    .waterDropBounce(pressedScale = 0.91f, rippleColor = extra.accent, onClick = onPlayAll)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .background(extra.accent)
+                    .clickable(onClick = onActionClick),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Play all",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = cs.onBackground
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Play all",
+                    tint = extra.onAccent,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -635,7 +865,7 @@ private fun LoadingShelfRow(cardSize: Dp) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(extra.surfaceElevated)
                 )
                 Spacer(Modifier.height(8.dp))
@@ -643,14 +873,6 @@ private fun LoadingShelfRow(cardSize: Dp) {
                     modifier = Modifier
                         .fillMaxWidth(0.75f)
                         .height(12.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(extra.surfaceElevated)
-                )
-                Spacer(Modifier.height(5.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.5f)
-                        .height(10.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(extra.surfaceElevated)
                 )
@@ -673,9 +895,9 @@ private fun HomeQuickPickRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(modifier = Modifier.size(54.dp)) {
@@ -683,14 +905,14 @@ private fun HomeQuickPickRow(
                 url = song.thumbnailUrl,
                 contentDescription = song.title,
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(10.dp),
                 iconSize = 20.dp
             )
             if (isCurrent) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black.copy(alpha = 0.56f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -709,16 +931,14 @@ private fun HomeQuickPickRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(2.dp))
-            val meta = buildString {
-                append(song.displayArtist)
-                if (song.formattedDuration.isNotEmpty()) {
-                    append(" · ")
-                    append(song.formattedDuration)
-                }
-            }
             Text(
-                text = meta,
+                text = buildString {
+                    append(song.displayArtist)
+                    if (song.formattedDuration.isNotEmpty()) {
+                        append(" · ")
+                        append(song.formattedDuration)
+                    }
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = extra.textMuted,
                 maxLines = 1,
@@ -749,7 +969,7 @@ private fun HomeSquareSongCard(
     Column(
         modifier = Modifier
             .width(size)
-            .waterDropBounce(pressedScale = 0.92f, rippleColor = extra.accent, onClick = onClick)
+            .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
@@ -804,7 +1024,7 @@ private fun HomeAlbumCard(
     Column(
         modifier = Modifier
             .width(size)
-            .waterDropBounce(pressedScale = 0.92f, rippleColor = extra.accent, onClick = onClick)
+            .clickable(onClick = onClick)
     ) {
         ArtworkImage(
             url = item.thumbnailUrl,
@@ -823,14 +1043,12 @@ private fun HomeAlbumCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        if (item.subtitle.isNotBlank()) {
-            Text(
-                text = "Album · ${item.subtitle}",
-                style = MaterialTheme.typography.bodySmall,
-                color = extra.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = item.subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = extra.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

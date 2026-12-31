@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -21,11 +22,14 @@ import kotlinx.serialization.json.Json
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "resovyn_prefs")
 
 data class UserSettings(
-    val themeMode: ThemeMode = ThemeMode.AMOLED,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val dynamicAccent: Boolean = true,
     val audioQuality: AudioQuality = AudioQuality.HIGH,
     val skipSilence: Boolean = false,
     val autoplayRadio: Boolean = true,
+    val loudnessNormalization: Boolean = true,
+    val highRefreshRate: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
     val recentSearches: List<String> = emptyList(),
     val ytCookie: String? = null,
     val ytAccountName: String? = null,
@@ -46,6 +50,9 @@ class AppPreferences(private val context: Context) {
         val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
         val SKIP_SILENCE = booleanPreferencesKey("skip_silence")
         val AUTOPLAY_RADIO = booleanPreferencesKey("autoplay_radio")
+        val LOUDNESS_NORM = booleanPreferencesKey("loudness_normalization")
+        val HIGH_REFRESH_RATE = booleanPreferencesKey("high_refresh_rate")
+        val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val YT_COOKIE = stringPreferencesKey("yt_cookie")
         val YT_ACCOUNT_NAME = stringPreferencesKey("yt_account_name")
@@ -60,7 +67,7 @@ class AppPreferences(private val context: Context) {
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         val theme = prefs[Keys.THEME_MODE]?.let { name ->
             ThemeMode.entries.firstOrNull { it.name == name }
-        } ?: ThemeMode.AMOLED
+        } ?: ThemeMode.DARK
         val quality = prefs[Keys.AUDIO_QUALITY]?.let { name ->
             AudioQuality.entries.firstOrNull { it.name == name }
         } ?: AudioQuality.HIGH
@@ -81,6 +88,9 @@ class AppPreferences(private val context: Context) {
             audioQuality = quality,
             skipSilence = prefs[Keys.SKIP_SILENCE] ?: false,
             autoplayRadio = prefs[Keys.AUTOPLAY_RADIO] ?: true,
+            loudnessNormalization = prefs[Keys.LOUDNESS_NORM] ?: true,
+            highRefreshRate = prefs[Keys.HIGH_REFRESH_RATE] ?: false,
+            playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
             recentSearches = recents,
             ytCookie = prefs[Keys.YT_COOKIE],
             ytAccountName = prefs[Keys.YT_ACCOUNT_NAME],
@@ -113,6 +123,18 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setAutoplayRadio(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTOPLAY_RADIO] = enabled }
+    }
+
+    suspend fun setLoudnessNormalization(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LOUDNESS_NORM] = enabled }
+    }
+
+    suspend fun setHighRefreshRate(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HIGH_REFRESH_RATE] = enabled }
+    }
+
+    suspend fun setPlaybackSpeed(speed: Float) {
+        context.dataStore.edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.0f) }
     }
 
     suspend fun setEqSettings(eq: EqSettings) {

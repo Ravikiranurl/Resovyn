@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude session cookies and sensitive preferences from cloud backup -->
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="file" path="datastore/resovyn_prefs.preferences_pb" />
+    <exclude domain="file" path="downloads/" />
+    <exclude domain="file" path="home_cache.json" />
+</full-backup-content>

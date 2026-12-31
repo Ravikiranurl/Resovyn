@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -31,7 +32,9 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -41,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -83,13 +87,17 @@ fun SettingsScreen(
     onDynamicAccentChange: (Boolean) -> Unit,
     onAudioQualityChange: (AudioQuality) -> Unit,
     onSkipSilenceChange: (Boolean) -> Unit,
+    onLoudnessNormChange: (Boolean) -> Unit,
+    onHighRefreshRateChange: (Boolean) -> Unit,
     onAutoplayRadioChange: (Boolean) -> Unit,
+    onClearDownloads: () -> Unit,
     onClearLyricsCache: () -> Unit,
     onClearHistory: () -> Unit,
     onSignInClick: () -> Unit,
     onSignOutClick: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenFeedback: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -99,20 +107,23 @@ fun SettingsScreen(
     var pendingClearAction by remember { mutableStateOf<String?>(null) }
 
     pendingClearAction?.let { action ->
-        val isHistory = action == "history"
+        val (title, body) = when (action) {
+            "history" -> "Clear listening history?" to "All recently played and play count entries will be removed."
+            "downloads" -> "Clear all downloads?" to "All offline audio files will be deleted from this device."
+            else -> "Clear lyrics cache?" to "Cached synced lyrics will be removed and re-fetched when needed."
+        }
         AlertDialog(
             onDismissRequest = { pendingClearAction = null },
-            title = { Text(if (isHistory) "Clear listening history?" else "Clear lyrics cache?") },
-            text = {
-                Text(
-                    if (isHistory) "All recently played entries will be removed."
-                    else "Cached synced lyrics will be removed and re-fetched when needed."
-                )
-            },
+            title = { Text(title) },
+            text = { Text(body) },
             confirmButton = {
                 TextButton(onClick = {
                     pendingClearAction = null
-                    if (isHistory) onClearHistory() else onClearLyricsCache()
+                    when (action) {
+                        "history" -> onClearHistory()
+                        "downloads" -> onClearDownloads()
+                        else -> onClearLyricsCache()
+                    }
                 }) {
                     Text("Clear", color = cs.error, fontWeight = FontWeight.SemiBold)
                 }
@@ -144,11 +155,31 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item {
-            Text(
-                "Settings",
-                style = MaterialTheme.typography.displaySmall,
-                color = cs.onBackground
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(extra.surfaceContainerHigh)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = cs.onBackground
+                        )
+                    }
+                }
+                Text(
+                    "Settings",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = cs.onBackground
+                )
+            }
         }
 
         // Google Account
@@ -289,9 +320,17 @@ fun SettingsScreen(
                 SettingsToggleRow(
                     icon = Icons.Outlined.AutoAwesome,
                     title = "Match album color",
-                    subtitle = "Subtly tint controls from playing artwork",
+                    subtitle = "Tint surfaces and controls from playing artwork",
                     checked = settings.dynamicAccent,
                     onCheckedChange = onDynamicAccentChange
+                )
+                HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
+                SettingsToggleRow(
+                    icon = Icons.Outlined.Speed,
+                    title = "Force peak refresh rate",
+                    subtitle = "Pin display to 120–165Hz (uses more battery)",
+                    checked = settings.highRefreshRate,
+                    onCheckedChange = onHighRefreshRateChange
                 )
             }
         }
@@ -366,6 +405,14 @@ fun SettingsScreen(
                 }
                 HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
                 SettingsToggleRow(
+                    icon = Icons.Outlined.VolumeUp,
+                    title = "Loudness normalization",
+                    subtitle = "Keep volume consistent across songs",
+                    checked = settings.loudnessNormalization,
+                    onCheckedChange = onLoudnessNormChange
+                )
+                HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
+                SettingsToggleRow(
                     icon = Icons.Outlined.GraphicEq,
                     title = "Skip silence",
                     subtitle = "Shorten quiet pauses between notes",
@@ -389,8 +436,12 @@ fun SettingsScreen(
                 SettingsActionRow(
                     icon = Icons.Outlined.Storage,
                     title = "Offline downloads",
-                    subtitle = "${formatBytes(downloadBytes)} used on device",
-                    onClick = null
+                    subtitle = if (downloadBytes > 0L) {
+                        "${formatBytes(downloadBytes)} used · Tap to clear all"
+                    } else {
+                        "No offline downloads"
+                    },
+                    onClick = if (downloadBytes > 0L) ({ pendingClearAction = "downloads" }) else null
                 )
                 HorizontalDivider(color = extra.hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 49.dp))
                 SettingsActionRow(

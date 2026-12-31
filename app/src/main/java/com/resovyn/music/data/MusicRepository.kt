@@ -1,5 +1,6 @@
 package com.resovyn.music.data
 
+import com.resovyn.music.data.db.ArtistPlayStat
 import com.resovyn.music.data.db.PlayHistoryEntity
 import com.resovyn.music.data.db.PlaylistEntity
 import com.resovyn.music.data.db.PlaylistSongCrossRef
@@ -18,6 +19,7 @@ import com.resovyn.music.domain.AudioQuality
 import com.resovyn.music.domain.DetailPageData
 import com.resovyn.music.domain.DownloadInfo
 import com.resovyn.music.domain.LyricsResult
+import com.resovyn.music.domain.PlaylistSummary
 import com.resovyn.music.domain.SearchFilter
 import com.resovyn.music.domain.SearchResults
 import com.resovyn.music.domain.Song
@@ -40,6 +42,9 @@ class MusicRepository(
     val likedSongs: Flow<List<Song>> = db.songDao().observeLikedSongs().map { list -> list.map { it.toDomain() } }
     val likedSongIds: Flow<Set<String>> = db.songDao().observeLikedSongIds().map { it.toSet() }
     val recentlyPlayed: Flow<List<Song>> = db.songDao().observeRecentlyPlayed(30).map { list -> list.map { it.toDomain() } }
+    val mostPlayedSongs: Flow<List<Pair<Song, Int>>> = db.songDao().observeMostPlayed(20).map { list -> list.map { it.toDomain() to it.playCount } }
+    val totalPlays: Flow<Int> = db.songDao().observeTotalPlays()
+    val topArtists: Flow<List<ArtistPlayStat>> = db.songDao().observeTopArtists(15)
     val playlists: Flow<List<PlaylistWithCount>> = db.playlistDao().observePlaylistsWithCount()
     val downloadedSongs: Flow<List<Song>> = db.downloadDao().observeDownloadedSongs().map { list -> list.map { it.toDomain() } }
     val downloadedIds: Flow<Set<String>> = downloadManager.downloadedIds.map { it.toSet() }
@@ -52,6 +57,7 @@ class MusicRepository(
     suspend fun fetchRadio(videoId: String): List<Song> = innerTube.fetchNextRadio(videoId)
     suspend fun fetchAlbumOrPlaylist(browseId: String): DetailPageData = innerTube.fetchAlbumOrPlaylist(browseId)
     suspend fun fetchArtist(browseId: String): DetailPageData = innerTube.fetchArtist(browseId)
+    suspend fun fetchAccountPlaylists(): List<PlaylistSummary> = innerTube.fetchAccountPlaylists()
     suspend fun fetchLyrics(song: Song): LyricsResult = lyricsClient.getLyrics(song)
     suspend fun scanLocalAudio(): List<Song> = localMusicRepo.scanDeviceAudio()
 
@@ -116,13 +122,22 @@ class MusicRepository(
     suspend fun setAudioQuality(quality: AudioQuality) = prefs.setAudioQuality(quality)
     suspend fun setSkipSilence(enabled: Boolean) = prefs.setSkipSilence(enabled)
     suspend fun setAutoplayRadio(enabled: Boolean) = prefs.setAutoplayRadio(enabled)
+    suspend fun setLoudnessNormalization(enabled: Boolean) = prefs.setLoudnessNormalization(enabled)
+    suspend fun setHighRefreshRate(enabled: Boolean) = prefs.setHighRefreshRate(enabled)
+    suspend fun setPlaybackSpeed(speed: Float) = prefs.setPlaybackSpeed(speed)
     suspend fun setEqSettings(eq: com.resovyn.music.playback.EqSettings) = prefs.setEqSettings(eq)
     suspend fun addRecentSearch(query: String) = prefs.addRecentSearch(query)
     suspend fun removeRecentSearch(query: String) = prefs.removeRecentSearch(query)
     suspend fun clearRecentSearches() = prefs.clearRecentSearches()
 
     suspend fun clearLyricsCache() = db.lyricsDao().clearAll()
-    suspend fun clearHistory() = db.historyDao().clearAll()
+
+    suspend fun clearHistory() {
+        db.historyDao().clearAll()
+        db.songDao().clearPlaybackHistory()
+    }
+
+    suspend fun clearAllDownloads() = downloadManager.clearAllDownloads()
 
     fun applyAuthCookie(cookie: String?) {
         innerTube.authCookie = cookie?.takeIf { it.isNotBlank() }

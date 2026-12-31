@@ -1,14 +1,15 @@
 package com.resovyn.music.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
-import android.content.Context
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -24,6 +25,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -33,6 +35,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.resovyn.music.MainActivity
 import com.resovyn.music.ResovynApp
 import com.resovyn.music.domain.AudioQuality
+import com.resovyn.music.domain.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,9 +46,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object PlaybackSourceBus {
@@ -54,6 +58,10 @@ object PlaybackSourceBus {
 
     fun emit(songId: String, label: String) {
         _sourceLabel.value = songId to label
+    }
+
+    fun clear() {
+        _sourceLabel.value = null
     }
 }
 
@@ -66,6 +74,19 @@ object PlaybackEffectsBus {
     }
 }
 
+/**
+ * Lightweight in-process bridge exposing the active ExoPlayer instance for the Full Player's
+ * Video Mode surface without spawning a duplicate audio session.
+ */
+object ResovynPlayerHolder {
+    private val _player = MutableStateFlow<Player?>(null)
+    val player: StateFlow<Player?> = _player.asStateFlow()
+
+    fun set(player: Player?) {
+        _player.value = player
+    }
+}
+
 @OptIn(UnstableApi::class)
 class ResovynPlaybackService : MediaSessionService() {
 
@@ -74,12 +95,15 @@ class ResovynPlaybackService : MediaSessionService() {
     private val audioEffects = AudioEffectsManager()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    @Volatile
-    private var currentQuality: AudioQuality = AudioQuality.HIGH
-    private val lastResolvedUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val lastResolvedSource = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val forceRefreshNext = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val pendingHlsSwap = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @Volatile private var currentQuality: AudioQuality = AudioQuality.HIGH
+    @Volatile private var loudnessNormEnabled: Boolean = true
+    private val lastResolvedUrl = ConcurrentHashMap<String, String>()
+    private val lastResolvedSource = ConcurrentHashMap<String, String>()
+    private val lastLoudnessDb = ConcurrentHashMap<String, Double>()
+    private val forceRefreshNext = ConcurrentHashMap.newKeySet<String>()
+    private val pendingHlsSwap = ConcurrentHashMap<String, String>()
+    private val likedIdsCache = ConcurrentHashMap.newKeySet<String>()
+    private val queueJson = Json { ignoreUnknownKeys = true }
 
     override fun onCreate() {
         super.onCreate()
@@ -97,18 +121,38 @@ class ResovynPlaybackService : MediaSessionService() {
             if (uri.scheme == RESOVYN_SCHEME && uri.host == RESOVYN_HOST) {
                 val videoId = uri.lastPathSegment
                     ?: throw IOException("Missing videoId in resovyn URI")
+                val mode = uri.getQueryParameter("mode")
 
-                // Prefer completed offline download for instant offline playback
-                val localPath = runBlocking {
-                    app.repository.downloadManager.getLocalFilePath(videoId)
-                }
-                if (localPath != null) {
-                    lastResolvedSource[videoId] = "Offline"
-                    PlaybackSourceBus.emit(videoId, "Offline")
-                    return@Factory dataSpec.withUri(Uri.fromFile(File(localPath)))
+                // Prefer completed offline download for instant audio offline playback
+                if (mode != "video") {
+                    val localPath = runBlocking {
+                        app.repository.downloadManager.getLocalFilePath(videoId)
+                    }
+                    if (localPath != null) {
+                        lastResolvedSource[videoId] = "Offline"
+                        lastLoudnessDb.remove(videoId)
+                        audioEffects.applyLoudnessNormalization(0.0)
+                        PlaybackSourceBus.emit(videoId, "Offline")
+                        return@Factory dataSpec.withUri(Uri.fromFile(File(localPath)))
+                    }
+                } else {
+                    val videoResolved = runBlocking {
+                        app.repository.innerTube.resolveVideoStream(videoId)
+                    }
+                    if (videoResolved != null) {
+                        lastResolvedUrl[videoId] = videoResolved.url
+                        lastResolvedSource[videoId] = videoResolved.sourceLabel
+                        videoResolved.loudnessDb?.let { lastLoudnessDb[videoId] = it }
+                        applyLoudnessFor(videoId)
+                        PlaybackSourceBus.emit(videoId, videoResolved.sourceLabel)
+                        return@Factory dataSpec.buildUpon()
+                            .setUri(Uri.parse(videoResolved.url))
+                            .setHttpRequestHeaders(mapOf("User-Agent" to videoResolved.userAgent))
+                            .build()
+                    }
                 }
 
-                // Otherwise resolve live stream URL via verified multi-tier resolver
+                // Resolve live audio stream via verified multi-tier resolver
                 val title = uri.getQueryParameter("title").orEmpty()
                 val artist = uri.getQueryParameter("artist").orEmpty()
                 val durMs = uri.getQueryParameter("dur")?.toLongOrNull() ?: 0L
@@ -125,9 +169,14 @@ class ResovynPlaybackService : MediaSessionService() {
                 }
                 lastResolvedUrl[videoId] = resolved.url
                 lastResolvedSource[videoId] = resolved.sourceLabel
+                if (resolved.loudnessDb != null) {
+                    lastLoudnessDb[videoId] = resolved.loudnessDb
+                } else {
+                    lastLoudnessDb.remove(videoId)
+                }
+                applyLoudnessFor(videoId)
                 PlaybackSourceBus.emit(videoId, resolved.sourceLabel)
 
-                // If stream is HLS (.m3u8, e.g., SoundCloud), signal instant MediaItem swap so HlsMediaSource is used
                 if (resolved.isHls) {
                     pendingHlsSwap[videoId] = resolved.url
                     throw IOException("$HLS_REDIRECT_MARKER:$videoId")
@@ -151,17 +200,10 @@ class ResovynPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        // Tuned LoadControl for near-instant playback startup (~350ms initial buffer)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 45_000,
-                /* bufferForPlaybackMs = */ 350,
-                /* bufferForPlaybackAfterRebufferMs = */ 900
-            )
+            .setBufferDurationsMs(15_000, 45_000, 350, 900)
             .build()
 
-        // Inject Resovyn's built-in DSP equalizer directly into ExoPlayer's AudioSink PCM chain
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -184,7 +226,19 @@ class ResovynPlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        ResovynPlayerHolder.set(player)
+
         player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val id = mediaItem?.mediaId
+                // Clear stale HLS redirects for previous tracks
+                pendingHlsSwap.keys.removeIf { it != id }
+                if (id != null) {
+                    applyLoudnessFor(id)
+                    updateNotificationLikeButton(id)
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 val msg = error.cause?.message.orEmpty() + " " + error.message.orEmpty()
                 val idx = player.currentMediaItemIndex
@@ -215,12 +269,13 @@ class ResovynPlaybackService : MediaSessionService() {
             }
         })
 
-        // Preload persisted audio settings and observe live EQ updates directly (zero IPC drops!)
         serviceScope.launch {
             runCatching {
                 val saved = app.repository.settings.first()
                 currentQuality = saved.audioQuality
+                loudnessNormEnabled = saved.loudnessNormalization
                 player.skipSilenceEnabled = saved.skipSilence
+                player.setPlaybackSpeed(saved.playbackSpeed)
                 if (PlaybackEffectsBus.eqSettings.value == null) {
                     PlaybackEffectsBus.emit(saved.eqSettings)
                 }
@@ -231,6 +286,13 @@ class ResovynPlaybackService : MediaSessionService() {
                 if (eq != null) {
                     audioEffects.applySettings(eq)
                 }
+            }
+        }
+        serviceScope.launch {
+            app.repository.likedSongIds.collect { ids ->
+                likedIdsCache.clear()
+                likedIdsCache.addAll(ids)
+                player.currentMediaItem?.mediaId?.let(::updateNotificationLikeButton)
             }
         }
 
@@ -254,8 +316,10 @@ class ResovynPlaybackService : MediaSessionService() {
                         .buildUpon()
                         .add(SessionCommand(CMD_SET_SKIP_SILENCE, Bundle.EMPTY))
                         .add(SessionCommand(CMD_SET_QUALITY, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_SET_LOUDNESS_NORM, Bundle.EMPTY))
                         .add(SessionCommand(CMD_INVALIDATE_AND_RETRY, Bundle.EMPTY))
                         .add(SessionCommand(CMD_SET_EQ, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(commands)
@@ -270,8 +334,11 @@ class ResovynPlaybackService : MediaSessionService() {
                 ): ListenableFuture<SessionResult> {
                     when (customCommand.customAction) {
                         CMD_SET_SKIP_SILENCE -> {
-                            val enabled = args.getBoolean(ARG_ENABLED, false)
-                            player.skipSilenceEnabled = enabled
+                            player.skipSilenceEnabled = args.getBoolean(ARG_ENABLED, false)
+                        }
+                        CMD_SET_LOUDNESS_NORM -> {
+                            loudnessNormEnabled = args.getBoolean(ARG_ENABLED, true)
+                            player.currentMediaItem?.mediaId?.let(::applyLoudnessFor)
                         }
                         CMD_SET_QUALITY -> {
                             val qName = args.getString(ARG_QUALITY)
@@ -307,13 +374,91 @@ class ResovynPlaybackService : MediaSessionService() {
                                 bassBoostPercent = bass
                             )
                             PlaybackEffectsBus.emit(updated)
-                            audioEffects.applySettings(updated)
+                        }
+                        CMD_TOGGLE_LIKE -> {
+                            val item = player.currentMediaItem
+                            if (item != null) {
+                                val meta = item.mediaMetadata
+                                val song = Song(
+                                    id = item.mediaId,
+                                    title = meta.title?.toString().orEmpty(),
+                                    artist = meta.artist?.toString().orEmpty(),
+                                    album = meta.albumTitle?.toString(),
+                                    thumbnailUrl = meta.artworkUri?.toString()
+                                )
+                                serviceScope.launch {
+                                    app.repository.toggleLike(song)
+                                }
+                            }
                         }
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+
+                override fun onPlaybackResumption(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val file = File(filesDir, "last_queue.json")
+                    val restored = runCatching {
+                        if (!file.exists()) null
+                        else queueJson.decodeFromString<PersistedQueueState>(file.readText())
+                    }.getOrNull()
+                    if (restored == null || restored.queue.isEmpty()) {
+                        return Futures.immediateFailedFuture(IllegalStateException("No queue to resume"))
+                    }
+                    val safeIdx = restored.currentIndex.coerceIn(0, restored.queue.lastIndex)
+                    val items = restored.queue.map { song ->
+                        val uri = if (song.isLocal && !song.localUri.isNullOrBlank()) {
+                            Uri.parse(song.localUri)
+                        } else {
+                            buildStreamUri(song.id, song.title, song.displayArtist, song.durationMs)
+                        }
+                        val meta = MediaMetadata.Builder()
+                            .setTitle(song.title)
+                            .setArtist(song.displayArtist)
+                            .setAlbumTitle(song.album)
+                            .setArtworkUri(song.highResThumbnailUrl?.let(Uri::parse))
+                            .build()
+                        MediaItem.Builder()
+                            .setMediaId(song.id)
+                            .setUri(uri)
+                            .setMediaMetadata(meta)
+                            .build()
+                    }
+                    return Futures.immediateFuture(
+                        MediaSession.MediaItemsWithStartPosition(items, safeIdx, restored.positionMs)
+                    )
+                }
             })
             .build()
+    }
+
+    private fun applyLoudnessFor(videoId: String) {
+        if (!loudnessNormEnabled) {
+            audioEffects.applyLoudnessNormalization(0.0)
+            return
+        }
+        val trackLoudnessDb = lastLoudnessDb[videoId]
+        if (trackLoudnessDb == null) {
+            audioEffects.applyLoudnessNormalization(0.0)
+            return
+        }
+        // Normalize YouTube Music audio toward a consistent level without aggressive boosting
+        val adjustmentDb = (-trackLoudnessDb).coerceIn(-10.0, 4.0)
+        audioEffects.applyLoudnessNormalization(adjustmentDb)
+    }
+
+    private fun updateNotificationLikeButton(songId: String) {
+        val session = mediaSession ?: return
+        val isLiked = songId in likedIdsCache
+        val likeButton = CommandButton.Builder(
+            if (isLiked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+        )
+            .setDisplayName(if (isLiked) "Unlike" else "Like")
+            .setSessionCommand(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
+            .build()
+        session.setCustomLayout(listOf(likeButton))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -327,6 +472,9 @@ class ResovynPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         serviceScope.cancel()
+        pendingHlsSwap.clear()
+        PlaybackSourceBus.clear()
+        ResovynPlayerHolder.set(null)
         audioEffects.release()
         mediaSession?.run {
             player.release()
@@ -341,9 +489,11 @@ class ResovynPlaybackService : MediaSessionService() {
         const val RESOVYN_HOST = "stream"
         const val HLS_REDIRECT_MARKER = "RESOVYN_HLS_REDIRECT"
         const val CMD_SET_SKIP_SILENCE = "com.resovyn.music.SET_SKIP_SILENCE"
+        const val CMD_SET_LOUDNESS_NORM = "com.resovyn.music.SET_LOUDNESS_NORM"
         const val CMD_SET_QUALITY = "com.resovyn.music.SET_QUALITY"
         const val CMD_SET_EQ = "com.resovyn.music.SET_EQ"
         const val CMD_INVALIDATE_AND_RETRY = "com.resovyn.music.INVALIDATE_AND_RETRY"
+        const val CMD_TOGGLE_LIKE = "com.resovyn.music.TOGGLE_LIKE"
         const val ARG_ENABLED = "enabled"
         const val ARG_QUALITY = "quality"
         const val ARG_VIDEO_ID = "video_id"
@@ -356,7 +506,8 @@ class ResovynPlaybackService : MediaSessionService() {
             videoId: String,
             title: String = "",
             artist: String = "",
-            durationMs: Long = 0L
+            durationMs: Long = 0L,
+            mode: String = "audio"
         ): Uri = Uri.Builder()
             .scheme(RESOVYN_SCHEME)
             .authority(RESOVYN_HOST)
@@ -364,6 +515,7 @@ class ResovynPlaybackService : MediaSessionService() {
             .appendQueryParameter("title", title)
             .appendQueryParameter("artist", artist)
             .appendQueryParameter("dur", durationMs.toString())
+            .appendQueryParameter("mode", mode)
             .build()
     }
 }
